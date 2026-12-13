@@ -2,6 +2,14 @@
 
 All notable changes to `pixozy-skills` will be documented in this file.
 
+## [1.1.1] - 2026-12-13
+
+### Fixed
+- **Multi-template validation (P1)**: `scripts/validate_pixozy_zip.py` now validates every template in `templates[]` independently rather than only `templates[0]`.
+- **AI ordered processing strictness (P1)**: Enforced rejection of unknown `orderedProcessing` keys, explicit `false`/non-`true` values for `trimTransparentBounds` / `removeSolidBlackBackdrop`, and conflict with `imageEffectSet.imageEffects` / `effectSet.imageEffects`.
+- **Case-insensitive duplicate ZIP path detection (P2)**: Normalized ZIP entry paths are now checked for case-only collisions and Windows drive prefixes, matching Pixozy's `readArtworkZipFile`.
+- **Binary font structure validation (P2)**: Upgraded font checks in `validate_pixozy_zip.py` from 4-byte magic prefix to real zero-dependency SFNT/TTC/WOFF/WOFF2 table directory, `head.magicNumber`, and `head.unitsPerEm` parsing; updated `tests/test_skill.py` to generate a real 400-byte fontkit-verified TrueType font and added regressions for all 5 failure cases.
+
 ## [1.1.0] - 2026-12-13
 
 ### Fixed

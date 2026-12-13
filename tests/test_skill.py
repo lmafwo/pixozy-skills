@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Automated regression tests for pixozy-pod-model-builder validator & packer."""
 
+import copy
 import json
+import struct
 import sys
 import tempfile
 import unittest
@@ -12,10 +14,66 @@ SKILL_ROOT = Path(__file__).resolve().parents[1] / "skills/pixozy-pod-model-buil
 sys.path.insert(0, str(SKILL_ROOT / "scripts"))
 
 from pack_pixozy_zip import pack_zip, write_transparent_png
-from validate_pixozy_zip import read_image_dimensions, validate_zip
+from validate_pixozy_zip import read_image_dimensions, validate_font_bytes, validate_zip
 
-# Minimal valid TTF magic header (12+ bytes)
-FAKE_VALID_TTF = b"\x00\x01\x00\x00" + b"\x00" * 32
+
+def _sfnt_checksum(data: bytes) -> int:
+    padded = data + b"\x00" * ((4 - len(data) % 4) % 4)
+    return sum(struct.unpack(f">{len(padded) // 4}I", padded)) & 0xFFFFFFFF
+
+
+def build_minimal_valid_ttf() -> bytes:
+    """Build a genuine 400-byte TrueType font parseable by fontkit (unitsPerEm=1000)."""
+    head = bytearray(54)
+    struct.pack_into(">II", head, 0, 0x00010000, 0x00010000)
+    struct.pack_into(">I", head, 12, 0x5F0F3CF5)
+    struct.pack_into(">HH", head, 16, 0x000B, 1000)
+    struct.pack_into(">hhhh", head, 36, 0, 0, 500, 700)
+    struct.pack_into(">HHhh", head, 44, 0, 8, 2, 0)
+
+    hhea = struct.pack(">IhhhHhhhhhhhhhhhH", 0x00010000, 800, -200, 0, 500, 0, 0, 500, 1, 0, 0, 0, 0, 0, 0, 0, 1)
+    maxp = struct.pack(">IHHHHHHHHHHHHHH", 0x00010000, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0)
+    hmtx = struct.pack(">Hh", 500, 0)
+    loca = struct.pack(">HH", 0, 0)
+    glyf = b"\x00\x00\x00\x00"
+
+    subtable = struct.pack(">HHHHHHHH", 4, 24, 0, 2, 2, 0, 0, 0xFFFF) + struct.pack(">HHHH", 0, 0xFFFF, 1, 0)
+    cmap = struct.pack(">HH", 0, 1) + struct.pack(">HHI", 3, 1, 12) + subtable
+
+    name_str = "PixozyTest".encode("utf-16-be")
+    name = struct.pack(">HHH", 0, 1, 18) + struct.pack(">HHHHHH", 3, 1, 0x0409, 1, len(name_str), 0) + name_str
+    post = struct.pack(">IIhhIIIII", 0x00030000, 0, -100, 50, 0, 0, 0, 0, 0)
+
+    tables = {
+        b"cmap": cmap, b"glyf": glyf, b"head": bytes(head), b"hhea": hhea,
+        b"hmtx": hmtx, b"loca": loca, b"maxp": maxp, b"name": name, b"post": post,
+    }
+    tags = sorted(tables.keys())
+    num_tables = len(tags)
+    entry_sel = num_tables.bit_length() - 1
+    search_range = (1 << entry_sel) * 16
+    range_shift = num_tables * 16 - search_range
+    header = struct.pack(">IHHHH", 0x00010000, num_tables, search_range, entry_sel, range_shift)
+
+    offset = 12 + num_tables * 16
+    records = []
+    body = bytearray()
+    for tag in tags:
+        tdata = tables[tag]
+        pad = (4 - len(tdata) % 4) % 4
+        records.append(struct.pack(">4sIII", tag, _sfnt_checksum(tdata), offset, len(tdata)))
+        body.extend(tdata + b"\x00" * pad)
+        offset += len(tdata) + pad
+
+    font_bytes = bytearray(header + b"".join(records) + body)
+    head_idx = tags.index(b"head")
+    head_off = struct.unpack(">I", records[head_idx][8:12])[0]
+    adj = (0xB1B0AFBA - _sfnt_checksum(bytes(font_bytes))) & 0xFFFFFFFF
+    struct.pack_into(">I", font_bytes, head_off + 8, adj)
+    return bytes(font_bytes)
+
+
+VALID_TEST_TTF = build_minimal_valid_ttf()
 
 
 def build_stage_from_example(stage: Path, example_name: str):
@@ -25,7 +83,6 @@ def build_stage_from_example(stage: Path, example_name: str):
     info_dest.parent.mkdir(parents=True, exist_ok=True)
     info_dest.write_text(json.dumps(data, indent=2), encoding="utf-8")
 
-    # Populate all referenced /uploads/... files with valid PNG/TTF stubs
     refs = set()
     def walk(obj):
         if isinstance(obj, str) and obj.startswith("/uploads/"):
@@ -42,7 +99,7 @@ def build_stage_from_example(stage: Path, example_name: str):
         p = stage / rel
         p.parent.mkdir(parents=True, exist_ok=True)
         if p.suffix.lower() in (".ttf", ".otf"):
-            p.write_bytes(FAKE_VALID_TTF)
+            p.write_bytes(VALID_TEST_TTF)
         elif "800x800" in p.name:
             write_transparent_png(p, 800, 800)
         else:
@@ -69,6 +126,12 @@ class TestPixozySkillScripts(unittest.TestCase):
             write_transparent_png(p, 800, 800)
             self.assertEqual(read_image_dimensions(p.read_bytes()), (800, 800))
 
+    def test_font_validator_rejects_stub_and_accepts_real_ttf(self):
+        self.assertIsNone(validate_font_bytes(VALID_TEST_TTF))
+        fake_magic_only = b"\x00\x01\x00\x00" + b"\x00" * 32
+        self.assertIsNotNone(validate_font_bytes(fake_magic_only))
+        self.assertIsNotNone(validate_font_bytes(b"<html>404 Not Found</html>"))
+
     def test_catches_2x_zoom_mismatch(self):
         with tempfile.TemporaryDirectory() as tmp:
             stage = Path(tmp) / "stage"
@@ -83,37 +146,91 @@ class TestPixozySkillScripts(unittest.TestCase):
             self.assertTrue(any("natural image size 800x800" in e for e in errors), errors)
             self.assertTrue(any("zoom clipping" in e for e in errors), errors)
 
-    def test_catches_invalid_contain_align_and_acrylic_bounds_and_corrupt_font(self):
+    def test_catches_invalid_contain_align_and_acrylic_bounds_and_stub_font(self):
         with tempfile.TemporaryDirectory() as tmp:
             stage = Path(tmp) / "stage"
             out_zip = Path(tmp) / "bad.zip"
             data = build_stage_from_example(stage, "minimal-acrylic-nightlight-info.json")
             for l in data["templates"][0]["layers"]:
                 if l["id"] == 301:
-                    l["property"]["imageUpload"]["type"] = 3  # invalid with orderedProcessing!
-                    l["property"]["imageUpload"]["containAlign"] = "bottom"  # invalid!
+                    l["property"]["imageUpload"]["type"] = 3
+                    l["property"]["imageUpload"]["containAlign"] = "bottom"
                 if l["id"] == 401:
-                    l["property"]["base_text"]["acrylicPreset"]["edgeWidth"] = 99  # out of [0.2, 8]
-                    l["tools"]["curveEnable"] = True  # conflicts with acrylicPreset!
+                    l["property"]["base_text"]["acrylicPreset"]["edgeWidth"] = 99
+                    l["tools"]["curveEnable"] = True
             (stage / "uploads/custom/export/info.txt").write_text(json.dumps(data), encoding="utf-8")
-            # Corrupt font file with HTML 404
-            (stage / "uploads/pixozy/fonts/serif.otf").write_bytes(b"<html>404 Not Found</html>")
+            # Fake header-only TTF stub must now be rejected too!
+            (stage / "uploads/pixozy/fonts/serif.otf").write_bytes(b"\x00\x01\x00\x00" + b"\x00" * 32)
             pack_zip(stage, out_zip)
             errors, _, _ = validate_zip(out_zip)
             self.assertTrue(any("imageUpload.type=3" in e for e in errors), errors)
             self.assertTrue(any("containAlign" in e for e in errors), errors)
             self.assertTrue(any("edgeWidth" in e for e in errors), errors)
             self.assertTrue(any("straight text only" in e for e in errors), errors)
-            self.assertTrue(any("corrupt font" in e for e in errors), errors)
+            self.assertTrue(any("Invalid or corrupt font file" in e for e in errors), errors)
 
-    def test_catches_bad_calendar_date_and_bad_fee_and_orphaned_file(self):
+    def test_catches_second_template_errors(self):
+        """Regression for P1: templates[1] must be validated, not just templates[0]."""
+        with tempfile.TemporaryDirectory() as tmp:
+            stage = Path(tmp) / "stage"
+            out_zip = Path(tmp) / "multi_bad.zip"
+            data = build_stage_from_example(stage, "minimal-acrylic-nightlight-info.json")
+            tpl2 = copy.deepcopy(data["templates"][0])
+            tpl2["id"] = 2
+            tpl2["tid"] = 2
+            tpl2["name"] = "Second Variant"
+            for l in tpl2["layers"]:
+                if l["id"] == 301:
+                    l["property"]["imageUpload"]["containAlign"] = "bottom"  # invalid in template 2!
+            data["templates"].append(tpl2)
+            (stage / "uploads/custom/export/info.txt").write_text(json.dumps(data), encoding="utf-8")
+            pack_zip(stage, out_zip)
+            errors, _, summary = validate_zip(out_zip)
+            self.assertEqual(summary["template_count"], 2)
+            self.assertTrue(any("Template[1]" in e and "containAlign" in e for e in errors), errors)
+
+    def test_catches_ordered_processing_effectset_and_false_booleans(self):
+        """Regression for P1: orderedProcessing + imageEffectSet and explicit false booleans."""
+        with tempfile.TemporaryDirectory() as tmp:
+            stage = Path(tmp) / "stage"
+            out_zip = Path(tmp) / "op_bad.zip"
+            data = build_stage_from_example(stage, "minimal-acrylic-nightlight-info.json")
+            for l in data["templates"][0]["layers"]:
+                if l["id"] == 301:
+                    l["property"]["imageUpload"]["imageEffectSet"] = {"imageEffects": ["remove_bg"]}
+                    l["property"]["imageUpload"]["orderedProcessing"]["trimTransparentBounds"] = False
+                    l["property"]["imageUpload"]["orderedProcessing"]["removeSolidBlackBackdrop"] = False
+            (stage / "uploads/custom/export/info.txt").write_text(json.dumps(data), encoding="utf-8")
+            pack_zip(stage, out_zip)
+            errors, _, _ = validate_zip(out_zip)
+            self.assertTrue(any("imageEffectSet.imageEffects" in e for e in errors), errors)
+            self.assertTrue(any("trimTransparentBounds must be omitted or strictly true" in e for e in errors), errors)
+            self.assertTrue(any("removeSolidBlackBackdrop must be omitted or strictly true" in e for e in errors), errors)
+
+    def test_catches_case_insensitive_duplicate_zip_entries(self):
+        """Regression for P2: case-only duplicate paths in ZIP must be rejected."""
+        with tempfile.TemporaryDirectory() as tmp:
+            stage = Path(tmp) / "stage"
+            base_zip = Path(tmp) / "base.zip"
+            dup_zip = Path(tmp) / "dup.zip"
+            build_stage_from_example(stage, "minimal-calendar-polaroid-info.json")
+            pack_zip(stage, base_zip)
+            with zipfile.ZipFile(base_zip, "r") as zin, zipfile.ZipFile(dup_zip, "w") as zout:
+                for item in zin.infolist():
+                    zout.writestr(item, zin.read(item.filename))
+                # Add a case-only duplicate path
+                zout.writestr("uploads/pixozy/polaroid/Cover.JPG", zin.read("uploads/pixozy/polaroid/cover.jpg"))
+            errors, _, _ = validate_zip(dup_zip)
+            self.assertTrue(any("Duplicate ZIP entry path" in e for e in errors), errors)
+
+    def test_catches_bad_calendar_date_and_orphaned_file(self):
         with tempfile.TemporaryDirectory() as tmp:
             stage = Path(tmp) / "stage"
             out_zip = Path(tmp) / "bad.zip"
             data = build_stage_from_example(stage, "minimal-calendar-polaroid-info.json")
             for l in data["templates"][0]["layers"]:
                 if l["id"] == 501:
-                    l["property"]["calendar"]["selectedDate"] = "2026-02-30"  # impossible date!
+                    l["property"]["calendar"]["selectedDate"] = "2026-02-30"
             (stage / "uploads/custom/export/info.txt").write_text(json.dumps(data), encoding="utf-8")
             (stage / "uploads/pixozy/polaroid/unused-junk.png").write_bytes(b"junk")
             pack_zip(stage, out_zip)
