@@ -1,0 +1,216 @@
+# 02 · Text, Acrylic, Embroidery & Special Material Effects
+
+## 1. Standard & Centered Text Layer (`type: "text"`)
+
+When `tools.textAlign === "center"`, Pixozy uses `tools.left` directly as the SVG `text-anchor="middle"` X coordinate and `tools.top` as the vertical center Y coordinate.
+- Centered on a `1600×1600` canvas → set `left: 800, originX: "center", originY: "center"`.
+- Left-aligned → set `left: <leftEdgeX>, textAlign: "left", originX: "left", originY: "center"`.
+
+```json
+{
+  "id": 501,
+  "layer_id": 501,
+  "pid": 0,
+  "type": "text",
+  "title": "Couple Names",
+  "index_layer": 6,
+  "index_preview": 6,
+  "visible": 1,
+  "selectable": 1,
+  "open": 1,
+  "tools": {
+    "type": "text",
+    "left": 800,
+    "top": 1080,
+    "width": 640,
+    "height": 54,
+    "angle": 0,
+    "scaleX": 1,
+    "scaleY": 1,
+    "opacity": 1,
+    "originX": "center",
+    "originY": "center",
+    "text": "EMMA & LUCAS · 2026",
+    "fontSize": 32,
+    "fontFamily": "Noto Sans",
+    "fontUrl": "/uploads/pixozy/fonts/noto-sans.ttf",
+    "fill": "#ffffff",
+    "textAlign": "center",
+    "letterSpacing": 3
+  },
+  "property": {
+    "base_text": {
+      "title": "Couple Names & Year",
+      "defaultText": "EMMA & LUCAS · 2026",
+      "placeholder": "EMMA & LUCAS · 2026",
+      "requiredOn": false,
+      "maxLen": 36,
+      "fontRequired": false,
+      "renderToCanvas": true,
+      "renderToMirrorCanvas": true,
+      "previewShow": true
+    }
+  }
+}
+```
+
+### Additional Text Capabilities
+- **Gradient Fill**: `tools.fillGradient` + `tools.fillAlpha` + `tools.strokeAlpha` (for ordinary single-line text; cannot combine with `curveEnable`/`ellipseArc`/embroidery/background/buyer recolor).
+- **10-Point Warp**: `tools.warp` (cannot combine with `curveEnable`, `ellipseArc`, `skewEnable`, `shadowEnabled`, `effects`, `strokeWidth > 0`, `letterSpacing !== 0`).
+- **Vertical Text**: `tools.vertical: true` (can consume single-line text via `property.anotherLayer.layer`).
+- **Pattern-Filled Text**: `property.base_text.backgroundEnabled: true` + `backgroundUrl` (or bound image layer).
+
+---
+
+## 2. Curved Elliptical Text (`ellipseArc`)
+
+Pixozy renders true SVG `<textPath>` curved text ONLY when **`tools.curveEnable: true`** AND **`tools.ellipseArc`** are both set.
+
+### Exact Angle & Coordinate Math (Critical!)
+- **`0°` = 12 o'clock (top center)**: point is `(left, top - radiusY)`.
+- **`180°` = 6 o'clock (bottom center)**: point is `(left, top + radiusY)`.
+- Positive `sweepAngle` goes clockwise; negative goes counter-clockwise.
+
+**Formula for Top Upward Arch** (text centered at `(cx, targetY)`):
+- `left = cx`
+- `top = targetY + radiusY`
+- `startAngle = -24`, `sweepAngle = 48` (adjust magnitude `20..50` for arch width)
+
+**Formula for Bottom Smile Arch** (text centered at `(cx, targetY)`):
+- `left = cx`
+- `top = targetY - radiusY`
+- `startAngle = 204`, `sweepAngle = -48` (sweeps left-to-right across the bottom!)
+
+```json
+"tools": {
+  "type": "text",
+  "left": 800,
+  "top": 1090,
+  "width": 760,
+  "height": 110,
+  "originX": "center",
+  "originY": "center",
+  "text": "Drive Safe, My Love",
+  "fontSize": 64,
+  "fontFamily": "School Times Serif",
+  "fontUrl": "/uploads/pixozy/fonts/pillow-school-times.otf",
+  "fill": "#3b2213",
+  "textAlign": "center",
+  "curveEnable": true,
+  "ellipseArc": {
+    "radiusX": 1120,
+    "radiusY": 540,
+    "startAngle": -24,
+    "sweepAngle": 48,
+    "minFontSize": 32,
+    "overflow": "visible"
+  }
+}
+```
+> Constraint: `ellipseArc` cannot be combined with `tools.effects` (embroidery/metal/laser) or `tools.warp` or `tools.vertical`.
+
+---
+
+## 3. Acrylic Sheet & LED Night Light (`base_text.acrylicPreset`)
+
+Pixozy has **4 native acrylic preview presets**. Glow & edge highlights render **ONLY in preview**; production & mirror-production SVGs automatically strip glow/highlights while preserving slot mounting & pattern clipping!
+
+**Prerequisite**: Enable pattern fill (`backgroundEnabled: true` + `backgroundUrl` or linked image layer) on straight (non-curved) text.
+
+### The 4 Native Presets
+
+| Preset (`preset`) | `mountToBase` | `edgeWidth` | `edgeColor` | `edgeOpacity` | `glowOpacity` | `glowColor` | `glowBlur` | Best For |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
+| `"warmLed"` | `false` | `1.6` | `#ffffff` | `0.72` | `0.36` | `#fff3cf` | `9` | Warm LED acrylic sign |
+| `"mountedWarmLed"` | `true` | `2.05` | `#ffdfac` | `0.86` | `0.026` | `#fff3cf` | `3.2` | Slotted wooden LED base night light |
+| `"coolLed"` | `false` | `1.6` | `#ffffff` | `0.76` | `0.32` | `#dff3ff` | `8.5` | Ice-blue / cool white LED acrylic |
+| `"noLight"` | `false` | `1.4` | `#ffffff` | `0.62` | `0` | `#ffffff` | `0` | Clear unlit acrylic plaque |
+
+Validation bounds:
+- `edgeWidth`: `0.2 .. 8`
+- `edgeOpacity`, `glowOpacity`: `0 .. 1`
+- `glowBlur`: `0 .. 32`
+- `edgeColor`, `glowColor`: 6-digit hex `#rrggbb`
+
+```json
+"property": {
+  "base_text": {
+    "title": "Acrylic Name",
+    "defaultText": "MOM",
+    "requiredOn": true,
+    "backgroundEnabled": true,
+    "backgroundUrl": "/uploads/pixozy/nightlight/floral-pattern.png",
+    "acrylicPreset": {
+      "enabled": true,
+      "preset": "mountedWarmLed",
+      "mountToBase": true,
+      "edgeWidth": 2.05,
+      "edgeColor": "#ffdfac",
+      "edgeOpacity": 0.86,
+      "glowOpacity": 0.026,
+      "glowColor": "#fff3cf",
+      "glowBlur": 3.2
+    },
+    "renderToCanvas": true,
+    "renderToMirrorCanvas": true,
+    "previewShow": true
+  }
+}
+```
+
+> For **clear acrylic photo plaques** (e.g., Polaroid car visor clips or crystal blocks), pair your mockup background (`renderToCanvas: false`) with a subtle translucent glass backing (`renderToCanvas: false`) and a diagonal specular reflection overlay PNG on top (`renderToCanvas: false`).
+
+---
+
+## 4. 3D Embroidery (`tools.effects` + `tools.embroideryThreads`)
+
+Pixozy supports 5 native embroidery crafts (`satin`, `puff3d`, `tatami`, `chenille`, `metallicThread`) with inline procedural thread tiles so models work offline across store imports.
+
+### Curated POD Thread Swatches
+`#f4eee0` (Cream), `#d9ccb8` (Oatmeal), `#8f5634` (Caramel), `#6e8571` (Sage), `#5f7d95` (Dusty Blue), `#6e1f2d` (Burgundy), `#1d2d44` (Navy), `#1c1e21` (Charcoal), `#e8b4bc` (Blush Pink), `#b32d2e` (Vintage Red), `#4a593d` (Olive), `#c8a24a` (Champagne Gold), `#bcc4ce` (Silver Thread), `#a87654` (Antique Bronze).
+
+```json
+"tools": {
+  "type": "text",
+  "left": 800,
+  "top": 780,
+  "width": 520,
+  "height": 140,
+  "originX": "center",
+  "originY": "center",
+  "text": "MAMA",
+  "fontSize": 96,
+  "fontFamily": "School Times Serif",
+  "fontUrl": "/uploads/pixozy/fonts/pillow-school-times.otf",
+  "fill": "#c8a24a",
+  "textAlign": "center",
+  "embroideryThreads": {
+    "face": ["#c8a24a", "#f4eee0", "#e8b4bc"],
+    "edge": "#8f5634"
+  },
+  "effects": [
+    {
+      "type": "texture",
+      "preset": "embroidery-v1",
+      "url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAA7klEQVR4nKWTsQpGUBiGz8VSymIhYrEoxS1QymJRiluglMVCxGJRijt4/75vtJz0T0/v+wyn3s4nnufBvu9omgZxHMPzPCZl6mVe1HWNKIrgui6T8rZtuO+bKfPCtm2EYYiqqrAsC67rYlKmXuZFWZaYpgnneTIpB0EA0zSZMi+O48A4jiiKAr7vwzAMJmXqZV7kec7D6LrOpDwMAw9ElHmhaRocx0GWZej7Huu6MilTL/MiTVN0XYd5npmULcuCqqpMmRc0TNu2SJKEh1EUhUmZepkXX198+/83+Lr62///D77+vLf//xa+Xt/b/wBZ2v0fxuGYIwAAAABJRU5ErkJggg==",
+      "width": 16,
+      "height": 16,
+      "angle": 0,
+      "scale": 0.78,
+      "opacity": 0.56,
+      "blendMode": "luminosity"
+    },
+    { "type": "stack", "position": "back", "angle": 225, "offset": 0.9, "layers": 2, "overlay": { "color": "#ffffff", "alpha": 0.42 } },
+    { "type": "stack", "position": "back", "angle": 45, "offset": 1.6, "layers": 4, "overlay": { "color": "#000000", "alpha": 0.52 } },
+    { "type": "shadow", "angle": 45, "offset": 2.2, "blur": 2.4, "color": "#000000", "alpha": 0.36 }
+  ]
+}
+```
+> Constraint: Embroidery `effects` apply to ordinary single-line text only (not combined with `curveEnable` or `ellipseArc`).
+
+---
+
+## 5. Metallic Text, Laser Engraving & Ring Inner Engraving
+
+- **Metallic & Laser Engraving**: Uses `tools.effects` native presets (embedded metallic/laser texture + stack + shadow) on ordinary text layers. Merchants can also fine-tune color, substrate, and depth in Pixozy Editor after import.
+- **Ring Inner-Surface Engraving (`tools.ringSurface`)**: Curves & adds inner-rim metallic light shading in **preview only**; normal & mirrored **production SVGs automatically flatten to pure glyphs** and reject overflow/missing glyphs.

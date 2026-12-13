@@ -1,0 +1,251 @@
+{
+  "name": "Acrylic Warm-LED Night Light with Base Upsell & AI Photo - Pixozy Example",
+  "width": 1600,
+  "high": 1600,
+  "style": "PNG-RGB",
+  "status": "normal",
+  "preview_image": "/uploads/pixozy/nightlight/cover.jpg",
+  "font": [
+    { "id": 501, "name": "Serif Display", "url": "/uploads/pixozy/fonts/serif.otf" }
+  ],
+  "resource": [],
+  "additional_options": [],
+  "clipart_categories": [],
+  "resourceOther": [
+    "/uploads/pixozy/nightlight/cover.jpg",
+    "/uploads/pixozy/nightlight/transparent-800x800.png",
+    "/uploads/pixozy/nightlight/acrylic-base-mockup.jpg",
+    "/uploads/pixozy/nightlight/floral-pattern.png",
+    "/uploads/pixozy/nightlight/sample-portrait.jpg",
+    "/uploads/pixozy/nightlight/style-ref.png",
+    "/uploads/pixozy/nightlight/opt-standard.jpg",
+    "/uploads/pixozy/nightlight/opt-giftbox.jpg"
+  ],
+  "templates": [
+    {
+      "id": 1,
+      "tid": 1,
+      "name": "Acrylic Night Light",
+      "layers": [
+        {
+          "id": 401,
+          "layer_id": 401,
+          "pid": 0,
+          "type": "text",
+          "title": "Acrylic Name (Mounted Warm LED)",
+          "index_layer": 4,
+          "index_preview": 4,
+          "visible": 1,
+          "selectable": 1,
+          "open": 1,
+          "tools": {
+            "type": "text",
+            "left": 800,
+            "top": 1060,
+            "width": 680,
+            "height": 110,
+            "angle": 0,
+            "scaleX": 1,
+            "scaleY": 1,
+            "opacity": 1,
+            "originX": "center",
+            "originY": "center",
+            "text": "MOM",
+            "fontSize": 110,
+            "fontFamily": "Serif Display",
+            "fontUrl": "/uploads/pixozy/fonts/serif.otf",
+            "fill": "#fffbeb",
+            "textAlign": "center"
+          },
+          "property": {
+            "base_text": {
+              "title": "Custom Name",
+              "defaultText": "MOM",
+              "requiredOn": true,
+              "maxLen": 18,
+              "backgroundEnabled": true,
+              "backgroundUrl": "/uploads/pixozy/nightlight/floral-pattern.png",
+              "acrylicPreset": {
+                "enabled": true,
+                "preset": "mountedWarmLed",
+                "mountToBase": true,
+                "edgeWidth": 2.05,
+                "edgeColor": "#ffdfac",
+                "edgeOpacity": 0.86,
+                "glowOpacity": 0.026,
+                "glowColor": "#fff3cf",
+                "glowBlur": 3.2
+              },
+              "renderToCanvas": true,
+              "renderToMirrorCanvas": true,
+              "previewShow": true
+            }
+          }
+        },
+        {
+          "id": 301,
+          "layer_id": 301,
+          "pid": 0,
+          "type": "image",
+          "title": "Upload Photo (AI Ordered Processing)",
+          "index_layer": 3,
+          "index_preview": 3,
+          "visible": 1,
+          "selectable": 1,
+          "open": 1,
+          "url": "/uploads/pixozy/nightlight/sample-portrait.jpg",
+          "tools": {
+            "type": "image",
+            "left": 480,
+            "top": 360,
+            "width": 640,
+            "height": 580,
+            "angle": 0,
+            "scaleX": 1,
+            "scaleY": 1,
+            "opacity": 1,
+            "originX": "left",
+            "originY": "top",
+            "src": "/uploads/pixozy/nightlight/sample-portrait.jpg",
+            "strokeWidth": 0
+          },
+          "property": {
+            "individuation_image": {
+              "option": 3,
+              "renderToCanvas": true,
+              "renderToMirrorCanvas": true,
+              "previewShow": true
+            },
+            "imageUpload": {
+              "type": 3,
+              "title": "Upload Photo for AI Line-Art / Figurine",
+              "requiredOn": true,
+              "initialFit": "contain",
+              "containAlign": "bottom",
+              "orderedProcessing": {
+                "order": ["crop", "generate"],
+                "prompt": "Warm minimalist glowing line-art portrait on pure solid black background, clean crisp edges, no text",
+                "referenceImage": "/uploads/pixozy/nightlight/style-ref.png",
+                "removeSolidBlackBackdrop": true,
+                "trimTransparentBounds": true
+              }
+            }
+          }
+        },
+        {
+          "id": 201,
+          "layer_id": 201,
+          "pid": 0,
+          "type": "option",
+          "title": "Gift Box & Base Upgrade (Paid Add-On)",
+          "index_layer": 2,
+          "index_preview": 2,
+          "visible": 1,
+          "selectable": 1,
+          "open": 1,
+          "tools": { "type": "option", "left": 0, "top": 0, "width": 0, "height": 0 },
+          "property": {
+            "base_option": {
+              "text": "Packaging & Base Upgrade",
+              "requiredOn": true,
+              "priceOn": true,
+              "price": {
+                "value": [
+                  { "id": 20001, "price": 0 },
+                  { "id": 20002, "price": 5.99 }
+                ]
+              },
+              "category": {
+                "value": 2001,
+                "valueDefault": 20001,
+                "showType": 1,
+                "apidata": [
+                  {
+                    "id": 20001,
+                    "relation_id": 2001,
+                    "name": "Warm LED Wooden Base (Included)",
+                    "type": "addition",
+                    "price": 0,
+                    "order": 1,
+                    "origin_image": "/uploads/pixozy/nightlight/opt-standard.jpg",
+                    "thumb_image": "/uploads/pixozy/nightlight/opt-standard.jpg"
+                  },
+                  {
+                    "id": 20002,
+                    "relation_id": 2001,
+                    "name": "Warm LED Base + Luxury Gift Box (+$5.99)",
+                    "type": "addition",
+                    "price": 5.99,
+                    "order": 2,
+                    "origin_image": "/uploads/pixozy/nightlight/opt-giftbox.jpg",
+                    "thumb_image": "/uploads/pixozy/nightlight/opt-giftbox.jpg"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "id": 101,
+          "layer_id": 101,
+          "pid": 0,
+          "type": "image",
+          "title": "Acrylic Night Light Mockup (Preview Only)",
+          "index_layer": 1,
+          "index_preview": 1,
+          "visible": 1,
+          "selectable": 0,
+          "open": 0,
+          "url": "/uploads/pixozy/nightlight/acrylic-base-mockup.jpg",
+          "tools": {
+            "type": "image",
+            "left": 0,
+            "top": 0,
+            "width": 1600,
+            "height": 1600,
+            "angle": 0,
+            "scaleX": 1,
+            "scaleY": 1,
+            "opacity": 1,
+            "originX": "left",
+            "originY": "top",
+            "src": "/uploads/pixozy/nightlight/acrylic-base-mockup.jpg",
+            "strokeWidth": 0
+          },
+          "property": {
+            "individuation_image": {
+              "option": 0,
+              "renderToCanvas": false,
+              "renderToMirrorCanvas": false,
+              "previewShow": true
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "plan_config": {
+    "title": "Acrylic Night Light",
+    "type": 1,
+    "imported_previews": {
+      "version": 1,
+      "images": [
+        {
+          "key": "main_preview",
+          "image_url": "/uploads/pixozy/nightlight/transparent-800x800.png",
+          "width": 800,
+          "height": 800,
+          "layers": [
+            {
+              "type": "print",
+              "artwork_ref": "self",
+              "visible": true,
+              "opacity": 1,
+              "rect": { "left": 0, "top": 0, "width": 800, "height": 800, "angle": 0 }
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

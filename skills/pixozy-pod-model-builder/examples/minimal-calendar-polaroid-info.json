@@ -1,0 +1,248 @@
+{
+  "name": "Acrylic Polaroid & Heart Calendar Car Visor Clip - Pixozy Example",
+  "width": 1600,
+  "high": 1600,
+  "style": "PNG-RGB",
+  "status": "normal",
+  "preview_image": "/uploads/pixozy/polaroid/cover.jpg",
+  "font": [
+    { "id": 601, "name": "Noto Sans", "url": "/uploads/pixozy/fonts/noto-sans.ttf" }
+  ],
+  "resource": [],
+  "additional_options": [],
+  "clipart_categories": [],
+  "resourceOther": [
+    "/uploads/pixozy/polaroid/cover.jpg",
+    "/uploads/pixozy/polaroid/transparent-800x800.png",
+    "/uploads/pixozy/polaroid/visor-acrylic-bg.jpg",
+    "/uploads/pixozy/polaroid/mask-polaroid-rounded.png",
+    "/uploads/pixozy/polaroid/sample-couple.jpg",
+    "/uploads/pixozy/polaroid/acrylic-glass-sheen.png"
+  ],
+  "templates": [
+    {
+      "id": 1,
+      "tid": 1,
+      "name": "Acrylic Polaroid Visor Clip",
+      "layers": [
+        {
+          "id": 601,
+          "layer_id": 601,
+          "pid": 0,
+          "type": "image",
+          "title": "Optical Acrylic Reflection Sheen (Preview Only)",
+          "index_layer": 5,
+          "index_preview": 5,
+          "visible": 1,
+          "selectable": 0,
+          "open": 0,
+          "url": "/uploads/pixozy/polaroid/acrylic-glass-sheen.png",
+          "tools": {
+            "type": "image",
+            "left": 386,
+            "top": 446,
+            "width": 828,
+            "height": 954,
+            "originX": "left",
+            "originY": "top",
+            "src": "/uploads/pixozy/polaroid/acrylic-glass-sheen.png"
+          },
+          "property": {
+            "individuation_image": {
+              "option": 0,
+              "renderToCanvas": false,
+              "renderToMirrorCanvas": false,
+              "previewShow": true
+            }
+          }
+        },
+        {
+          "id": 501,
+          "layer_id": 501,
+          "pid": 0,
+          "type": "calendar",
+          "title": "Special Date Calendar",
+          "index_layer": 4,
+          "index_preview": 4,
+          "visible": 1,
+          "selectable": 1,
+          "open": 1,
+          "tools": {
+            "type": "calendar",
+            "left": 916,
+            "top": 1052,
+            "width": 252,
+            "height": 222,
+            "originX": "left",
+            "originY": "top",
+            "fontFamily": "Noto Sans",
+            "fontUrl": "/uploads/pixozy/fonts/noto-sans.ttf",
+            "fill": "#ffffff"
+          },
+          "property": {
+            "calendar": {
+              "title": "Select Anniversary / Valentine Date",
+              "requiredOn": false,
+              "option": 1,
+              "personalization": 1,
+              "selectedDate": "2026-02-14",
+              "locale": "en-US",
+              "firstDayOfWeek": 0,
+              "weekdayDisplayType": 0,
+              "textCase": 0,
+              "yearMonthCombined": true,
+              "separatorEnabled": true,
+              "separatorColor": "rgba(255,255,255,0.45)",
+              "highlightEnabled": true,
+              "highlightIcon": "heart",
+              "iconFilled": true,
+              "iconColor": "#f43f5e",
+              "partColorsEnabled": true,
+              "monthNameFontColor": "#fef3c7",
+              "yearFontColor": "#fef3c7",
+              "weekdayFontColor": "#fda4af",
+              "dateFontColor": "#ffffff",
+              "selectedFontColor": "#ffffff"
+            }
+          }
+        },
+        {
+          "id": 301,
+          "layer_id": 301,
+          "pid": 0,
+          "type": "text",
+          "title": "Top Header Text",
+          "index_layer": 3,
+          "index_preview": 3,
+          "visible": 1,
+          "selectable": 1,
+          "open": 1,
+          "tools": {
+            "type": "text",
+            "left": 800,
+            "top": 516,
+            "width": 720,
+            "height": 42,
+            "originX": "center",
+            "originY": "center",
+            "text": "DRIVE SAFE · I LOVE YOU",
+            "fontSize": 27,
+            "fontFamily": "Noto Sans",
+            "fontUrl": "/uploads/pixozy/fonts/noto-sans.ttf",
+            "fill": "#ffffff",
+            "textAlign": "center",
+            "letterSpacing": 4
+          },
+          "property": {
+            "base_text": {
+              "title": "Top Header Message",
+              "defaultText": "DRIVE SAFE · I LOVE YOU",
+              "requiredOn": false,
+              "maxLen": 36,
+              "renderToCanvas": true,
+              "renderToMirrorCanvas": true,
+              "previewShow": true
+            }
+          }
+        },
+        {
+          "id": 201,
+          "layer_id": 201,
+          "pid": 0,
+          "type": "image",
+          "title": "Upload Couple Photo",
+          "index_layer": 2,
+          "index_preview": 2,
+          "visible": 1,
+          "selectable": 1,
+          "open": 1,
+          "url": "/uploads/pixozy/polaroid/sample-couple.jpg",
+          "tools": {
+            "type": "image",
+            "left": 432,
+            "top": 544,
+            "width": 736,
+            "height": 486,
+            "originX": "left",
+            "originY": "top",
+            "src": "/uploads/pixozy/polaroid/sample-couple.jpg"
+          },
+          "property": {
+            "individuation_image": {
+              "option": 3,
+              "renderToCanvas": true,
+              "renderToMirrorCanvas": true,
+              "previewShow": true
+            },
+            "imageUpload": {
+              "type": 3,
+              "title": "Upload Your Favorite Couple Photo",
+              "requiredOn": true,
+              "initialFit": "cover",
+              "customShape": {
+                "enabled": true,
+                "type": 2,
+                "uploadShapeUrl": "/uploads/pixozy/polaroid/mask-polaroid-rounded.png"
+              }
+            }
+          }
+        },
+        {
+          "id": 101,
+          "layer_id": 101,
+          "pid": 0,
+          "type": "image",
+          "title": "Car Visor Acrylic Mockup (Preview Only)",
+          "index_layer": 1,
+          "index_preview": 1,
+          "visible": 1,
+          "selectable": 0,
+          "open": 0,
+          "url": "/uploads/pixozy/polaroid/visor-acrylic-bg.jpg",
+          "tools": {
+            "type": "image",
+            "left": 0,
+            "top": 0,
+            "width": 1600,
+            "height": 1600,
+            "originX": "left",
+            "originY": "top",
+            "src": "/uploads/pixozy/polaroid/visor-acrylic-bg.jpg"
+          },
+          "property": {
+            "individuation_image": {
+              "option": 0,
+              "renderToCanvas": false,
+              "renderToMirrorCanvas": false,
+              "previewShow": true
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "plan_config": {
+    "title": "Acrylic Polaroid Visor Clip",
+    "type": 1,
+    "imported_previews": {
+      "version": 1,
+      "images": [
+        {
+          "key": "main_preview",
+          "image_url": "/uploads/pixozy/polaroid/transparent-800x800.png",
+          "width": 800,
+          "height": 800,
+          "layers": [
+            {
+              "type": "print",
+              "artwork_ref": "self",
+              "visible": true,
+              "opacity": 1,
+              "rect": { "left": 0, "top": 0, "width": 800, "height": 800, "angle": 0 }
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

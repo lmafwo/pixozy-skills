@@ -1,0 +1,208 @@
+# 03 · Images, Masks, Contour Borders & AI Image Processing
+
+## 1. Image Layer Modes (`property.individuation_image.option`)
+
+| `option` | Mode | Key Properties |
+| :---: | :--- | :--- |
+| `0` | Static image (mockup bg, decoration, sheen) | `tools.src`, `renderToCanvas`, `previewShow` |
+| `1` | Clipart selector | `property.clipart` + `clipart_categories[]` |
+| `3` | Buyer Photo Upload (with optional mask / AI) | `property.imageUpload` |
+| `4` | Shared Image Consumer (reuses another upload) | `property.anotherLayer.layer` (source layer ID string) |
+
+### Clipart Category Display Styles (`showType`)
+Clipart and clipart-group layers support 4 display styles: thumbnail grid, text buttons, image dropdown, and text-only dropdown. Layer-level display settings override category defaults.
+
+---
+
+## 2. Buyer Photo Upload + Fixed Mask (`customShape` / `imageMask`)
+
+Use a transparent PNG mask where **opaque white = visible photo** and **transparent = cropped out**.
+
+```json
+{
+  "id": 201,
+  "layer_id": 201,
+  "pid": 0,
+  "type": "image",
+  "title": "Upload Couple Photo",
+  "index_layer": 3,
+  "index_preview": 3,
+  "visible": 1,
+  "selectable": 1,
+  "open": 1,
+  "url": "/uploads/pixozy/polaroid/sample-couple.jpg",
+  "tools": {
+    "type": "image",
+    "left": 432,
+    "top": 544,
+    "width": 736,
+    "height": 486,
+    "angle": 0,
+    "scaleX": 1,
+    "scaleY": 1,
+    "opacity": 1,
+    "originX": "left",
+    "originY": "top",
+    "src": "/uploads/pixozy/polaroid/sample-couple.jpg",
+    "strokeWidth": 0
+  },
+  "property": {
+    "individuation_image": {
+      "option": 3,
+      "renderToCanvas": true,
+      "renderToMirrorCanvas": true,
+      "previewShow": true
+    },
+    "imageUpload": {
+      "type": 3,
+      "title": "Upload Your Favorite Photo",
+      "uploadRemark": "Upload a clear, bright photo. You can zoom, rotate, and reposition.",
+      "requiredOn": true,
+      "initialFit": "cover",
+      "cropEnabled": true,
+      "cropMode": "fixed",
+      "allowRotate": true,
+      "allowZoomOut": true,
+      "repositionEnabled": true,
+      "customShape": {
+        "enabled": true,
+        "type": 2,
+        "uploadShapeUrl": "/uploads/pixozy/polaroid/mask-polaroid-rounded.png"
+      }
+    }
+  }
+}
+```
+
+### Fixed Alpha Mask (`tools.imageMask`)
+For image, text, or paragraph layers needing a non-moving alpha mask anchored to design coordinates (so buyer repositioning moves the photo *behind* the stationary mask):
+- Attach `tools.imageMask` pointing to a bundled PNG/SVG mask under `/uploads/...`.
+- Shared image layers do **not** inherit their source layer's mask; configure each consumer independently.
+
+---
+
+## 3. Transparent Contour Border (`tools.imageContourBorder`)
+
+Creates crisp die-cut sticker / double-layer acrylic / wooden outline borders around transparent PNGs or clipart.
+
+```json
+"tools": {
+  "imageContourBorder": {
+    "algorithm": "teeinblue-alpha-v1",
+    "size": 18,
+    "color": "#ffffff",
+    "line": false,
+    "fit": "contain"
+  }
+}
+```
+
+**Strict Schema Rules**:
+- `algorithm` MUST be `"teeinblue-alpha-v1"`.
+- `size`: positive finite number (design pixels).
+- `color`: `#rrggbb` or `#rrggbbaa`.
+- `line`: boolean (`true` = thin outline stroke, `false` = solid contour halo).
+- `fit`: `"fill" | "cover" | "contain"`.
+- **Forbidden combinations**: Do NOT place `imageContourBorder` on layers that also use `upload`, `filter`, `filterBindings`, `imageText`, `map`, `qrCode`, `moonPhase`, or `perspective`.
+
+---
+
+## 4. AI Image Processing on Buyer Uploads
+
+Pixozy supports **two** clean AI upload patterns inside `property.imageUpload`:
+
+### Pattern A: Ordered Image Processing (`orderedProcessing` — Recommended!)
+Runs deterministic step-by-step AI pipelines with explicit buyer confirmation before committing the processed image:
+
+Allowed `order` values (ONLY these 4 combinations are valid!):
+1. `["generate"]` — AI style transfer / generation only
+2. `["crop", "generate"]` — buyer crops first, then AI generates
+3. `["generate", "crop"]` — AI generates first, then buyer crops
+4. `["generate", "remove-background"]` — AI generates, then removes background
+
+```json
+"imageUpload": {
+  "type": 3,
+  "title": "Upload Pet / Couple Photo",
+  "requiredOn": true,
+  "initialFit": "contain",
+  "containAlign": "bottom",
+  "orderedProcessing": {
+    "order": ["crop", "generate"],
+    "prompt": "Cute 3D Pixar-style Valentine portrait figurine on pure solid black background, soft studio lighting, crisp edges, no text",
+    "referenceImage": "/uploads/pixozy/my-product/style-ref.png",
+    "removeSolidBlackBackdrop": true,
+    "trimTransparentBounds": true
+  }
+}
+```
+
+**Strict Validation Rules for `orderedProcessing`**:
+- `prompt` must be a non-empty string.
+- `removeSolidBlackBackdrop: true` is ONLY valid when `order[0] === "crop"` (i.e. `["crop", "generate"]`).
+- `trimTransparentBounds: true` requires BOTH `removeSolidBlackBackdrop: true`, `initialFit: "contain"`, AND an explicit `containAlign` (e.g. `"bottom"` or `"center"`).
+
+### Pattern B: Direct AI Processing (`aiProcessing`)
+Supports both photo-to-image (`{{photoToken}}` + optional text/option variables) and pure text-to-image (`mode: "text-to-image"`):
+
+```json
+"imageUpload": {
+  "type": 3,
+  "title": "Upload Portrait for AI Cartoon",
+  "requiredOn": true,
+  "initialFit": "cover",
+  "aiProcessing": {
+    "enabled": true,
+    "prompt": "Transform the person in {{photoToken}} into a warm watercolor Valentine illustration, clean white background, no text",
+    "referenceImage": "/uploads/pixozy/my-product/style-ref.png",
+    "allowRegenerate": true
+  }
+}
+```
+> Note: If both `orderedProcessing` and `aiProcessing` are present on a layer, `orderedProcessing` takes precedence.
+
+---
+
+## 5. Multi-Reference AI Preview Layer (`type: "aiPreview"`)
+
+Combines multiple uploaded photos/slots in a fixed order to generate a unified AI preview:
+
+```json
+{
+  "id": 701,
+  "layer_id": 701,
+  "pid": 0,
+  "type": "aiPreview",
+  "title": "AI Couple Scene Preview",
+  "index_layer": 7,
+  "index_preview": 7,
+  "visible": 1,
+  "selectable": 1,
+  "open": 1,
+  "tools": {
+    "type": "aiPreview",
+    "left": 300,
+    "top": 300,
+    "width": 1000,
+    "height": 1000
+  },
+  "property": {
+    "ai_preview": {
+      "title": "Generate AI Scene Preview",
+      "requiredOn": true,
+      "referenceIdSpace": "editor",
+      "referenceInputs": [
+        { "layerId": "201", "index": 0 },
+        { "layerId": "202", "index": 1 }
+      ],
+      "prompt": "Combine both portraits into a romantic sunset beach couple illustration",
+      "allowRegenerate": true,
+      "allowPurchaseWithoutPreview": false
+    }
+  }
+}
+```
+
+## 6. Multi-Image Fixed Slots (`type: "multiImage"`)
+
+For photo collages (e.g., 3-photo or 4-photo acrylic frames), use `multi_image.fixedTargetLayerIds` bound to independent static image layers on the same template. Empty slots remain hidden in both preview and production output, and dragging swaps slot contents without shifting intermediate images.
