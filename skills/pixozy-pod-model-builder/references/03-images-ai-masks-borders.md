@@ -9,8 +9,45 @@
 | `3` | Buyer Photo Upload (with optional mask / AI) | `property.imageUpload` |
 | `4` | Shared Image Consumer (reuses another upload) | `property.anotherLayer.layer` (source layer ID string) |
 
-### Clipart Category Display Styles (`showType`)
-Clipart and clipart-group layers support 4 display styles: thumbnail grid, text buttons, image dropdown, and text-only dropdown. Layer-level display settings override category defaults.
+### Clipart Layer Snippet (`option: 1`)
+```json
+{
+  "id": 301, "layer_id": 301, "pid": 0, "type": "image", "title": "Choose Icon",
+  "index_layer": 3, "index_preview": 3, "visible": 1, "selectable": 1, "open": 1,
+  "tools": { "type": "image", "left": 500, "top": 500, "width": 600, "height": 600, "originX": "left", "originY": "top", "src": "/uploads/pixozy/demo/icon-1.png" },
+  "property": {
+    "individuation_image": { "option": 1, "renderToCanvas": true, "renderToMirrorCanvas": true, "previewShow": true },
+    "clipart": {
+      "title": "Choose Icon",
+      "requiredOn": true,
+      "category": {
+        "valueCategoryId": 101,
+        "valueDefault": 1001,
+        "showType": 1,
+        "apidata": [
+          { "id": 1001, "relation_id": 101, "name": "Heart", "type": "image", "order": 1, "origin_image": "/uploads/pixozy/demo/icon-1.png", "thumb_image": "/uploads/pixozy/demo/icon-1.png" }
+        ]
+      }
+    }
+  }
+}
+```
+> Display styles (`showType`): thumbnail grid, text buttons, image dropdown, text-only dropdown. Layer-level display settings override category defaults.
+
+### Shared Image Consumer Snippet (`option: 4`)
+Reuses a buyer's uploaded photo (e.g., for a second side or separate print panel) without asking them to upload twice:
+```json
+"property": {
+  "individuation_image": { "option": 4, "renderToCanvas": true, "renderToMirrorCanvas": true, "previewShow": true },
+  "anotherLayer": { "layer": "201" },
+  "imageUpload": {
+    "type": 3,
+    "initialFit": "contain",
+    "sharedPositionBasis": "frame",
+    "sharedPositionMode": "affine-frame"
+  }
+}
+```
 
 ---
 
@@ -76,7 +113,18 @@ Use a transparent PNG mask where **opaque white = visible photo** and **transpar
 
 ### Fixed Alpha Mask (`tools.imageMask`)
 For image, text, or paragraph layers needing a non-moving alpha mask anchored to design coordinates (so buyer repositioning moves the photo *behind* the stationary mask):
-- Attach `tools.imageMask` pointing to a bundled PNG/SVG mask under `/uploads/...`.
+```json
+"tools": {
+  "imageMask": {
+    "url": "/uploads/pixozy/polaroid/mask-polaroid-rounded.png",
+    "x": 0,
+    "y": 0,
+    "width": 1,
+    "height": 1
+  }
+}
+```
+- `x`, `y`, `width`, `height` are normalized to the consumer layer's authored frame (`width > 0`, `height > 0`).
 - Shared image layers do **not** inherit their source layer's mask; configure each consumer independently.
 
 ---
@@ -120,13 +168,19 @@ Allowed `order` values (ONLY these 4 combinations are valid!):
 3. `["generate", "crop"]` — AI generates first, then buyer crops
 4. `["generate", "remove-background"]` — AI generates, then removes background
 
+### `imageUpload.type` Modes (Critical!)
+In `info.txt`, `property.imageUpload.type` controls crop vs reposition mode:
+- `type: 1` — Plain upload (`cropEnabled: false`, `repositionEnabled: false`)
+- `type: 2` — Crop editor (`cropEnabled: true`, `repositionEnabled: false`)
+- `type: 3` — Interactive reposition on canvas (`cropEnabled: false`, `repositionEnabled: true`)
+
 ```json
 "imageUpload": {
-  "type": 3,
+  "type": 2,
   "title": "Upload Pet / Couple Photo",
   "requiredOn": true,
   "initialFit": "contain",
-  "containAlign": "bottom",
+  "containAlign": "bottom-center",
   "orderedProcessing": {
     "order": ["crop", "generate"],
     "prompt": "Cute 3D Pixar-style Valentine portrait figurine on pure solid black background, soft studio lighting, crisp edges, no text",
@@ -137,10 +191,16 @@ Allowed `order` values (ONLY these 4 combinations are valid!):
 }
 ```
 
-**Strict Validation Rules for `orderedProcessing`**:
+**Strict Validation Rules for `orderedProcessing` & `containAlign`**:
 - `prompt` must be a non-empty string.
+- **`imageUpload.type` MUST match `order`**:
+  - `["crop", "generate"]` or `["generate", "crop"]` → MUST use **`type: 2`** (crop enabled).
+  - `["generate"]` or `["generate", "remove-background"]` → MUST use **`type: 1`** (plain upload, no crop).
+  - **`type: 3` (reposition) CANNOT be combined with `orderedProcessing`**!
+- Cannot combine `orderedProcessing` with `aiProcessing.enabled: true` or `imageEffectSet.imageEffects`.
+- `containAlign` (requires `initialFit: "contain"`) ONLY accepts: `"center"`, `"bottom-center"`, `"bottom-left"`, `"bottom-right"`, `"left-center"`, `"right-center"`.
 - `removeSolidBlackBackdrop: true` is ONLY valid when `order[0] === "crop"` (i.e. `["crop", "generate"]`).
-- `trimTransparentBounds: true` requires BOTH `removeSolidBlackBackdrop: true`, `initialFit: "contain"`, AND an explicit `containAlign` (e.g. `"bottom"` or `"center"`).
+- `trimTransparentBounds: true` requires `removeSolidBlackBackdrop: true`, `initialFit: "contain"`, AND an explicit valid `containAlign` (e.g. `"bottom-center"`).
 
 ### Pattern B: Direct AI Processing (`aiProcessing`)
 Supports both photo-to-image (`{{photoToken}}` + optional text/option variables) and pure text-to-image (`mode: "text-to-image"`):

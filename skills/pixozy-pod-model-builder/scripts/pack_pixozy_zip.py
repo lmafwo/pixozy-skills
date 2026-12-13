@@ -3,14 +3,42 @@
 Pack a staged directory (containing uploads/custom/export/info.txt and uploads/...)
 into a clean, standard unencrypted Pixozy model ZIP and validate it immediately.
 
+Optional:
+    --ensure-transparent-base uploads/pixozy/<slug>/transparent-800x800.png
+        Generates a pure 800x800 transparent RGBA PNG using Python stdlib only
+        (no Pillow required) if the file does not already exist.
+
 Usage:
-    python3 pack_pixozy_zip.py <stage_dir> <output.zip>
+    python3 pack_pixozy_zip.py <stage_dir> <output.zip> [--ensure-transparent-base <rel_path>]
 """
 
+import argparse
+import struct
 import sys
 import zipfile
+import zlib
 from pathlib import Path
 from validate_pixozy_zip import validate_zip
+
+
+def write_transparent_png(dest: Path, width: int = 800, height: int = 800):
+    """Generate a valid RGBA fully-transparent PNG using Python stdlib only."""
+    def png_chunk(chunk_type: bytes, data: bytes) -> bytes:
+        crc = zlib.crc32(chunk_type + data) & 0xFFFFFFFF
+        return struct.pack(">I", len(data)) + chunk_type + data + struct.pack(">I", crc)
+
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0)
+    # Each scanline: 1 filter byte (0) + width * 4 zero RGBA bytes
+    raw_scanlines = (b"\x00" + (b"\x00\x00\x00\x00" * width)) * height
+    idat = zlib.compress(raw_scanlines, level=9)
+    png_bytes = (
+        b"\x89PNG\r\n\x1a\n"
+        + png_chunk(b"IHDR", ihdr)
+        + png_chunk(b"IDAT", idat)
+        + png_chunk(b"IEND", b"")
+    )
+    dest.write_bytes(png_bytes)
 
 
 def pack_zip(stage_dir: Path, out_zip: Path):
@@ -30,12 +58,27 @@ def pack_zip(stage_dir: Path, out_zip: Path):
 
 
 def main():
-    if len(sys.argv) != 3:
-        print("Usage: python3 pack_pixozy_zip.py <stage_dir> <output.zip>")
-        sys.exit(2)
+    parser = argparse.ArgumentParser(description="Pack & validate a Pixozy POD model ZIP.")
+    parser.add_argument("stage_dir", type=Path, help="Directory containing uploads/")
+    parser.add_argument("out_zip", type=Path, help="Output .zip file path")
+    parser.add_argument(
+        "--ensure-transparent-base",
+        type=str,
+        default=None,
+        help="Optional relative path under stage_dir to auto-generate an 800x800 transparent PNG if missing",
+    )
+    args = parser.parse_args()
 
-    stage_dir = Path(sys.argv[1]).resolve()
-    out_zip = Path(sys.argv[2]).resolve()
+    stage_dir = args.stage_dir.resolve()
+    out_zip = args.out_zip.resolve()
+
+    if args.ensure_transparent_base:
+        rel = args.ensure_transparent_base.lstrip("/")
+        target = stage_dir / rel
+        if not target.exists():
+            write_transparent_png(target, 800, 800)
+            print(f"Generated 800x800 transparent base: {target}")
+
     pack_zip(stage_dir, out_zip)
 
     errors, warnings, _ = validate_zip(out_zip)

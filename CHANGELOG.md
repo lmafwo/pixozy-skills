@@ -2,6 +2,23 @@
 
 All notable changes to `pixozy-skills` will be documented in this file.
 
+## [1.1.0] - 2026-12-13
+
+### Fixed
+- Fixed `imageUpload.containAlign` in `examples/minimal-acrylic-nightlight-info.json` and `references/03-images-ai-masks-borders.md` from invalid `"bottom"` to schema-valid `"bottom-center"` (caught by real Pixozy `assertArtworkSchema` audit).
+
+### Added
+- Hardened `scripts/validate_pixozy_zip.py` (still zero external dependencies):
+  - Added GIF and WebP pixel dimension readers alongside PNG/JPEG.
+  - Added binary font header validation (TTF/OTF/WOFF/WOFF2) to catch corrupt/HTML-404 font files.
+  - Added ZIP path traversal & backslash path security checks.
+  - Added exact `containAlign` enum & `initialFit="contain"` validation.
+  - Added `acrylicPreset` numeric range checks (`edgeWidth`, `edgeOpacity`, `glowOpacity`, `glowBlur`) and straight-text conflict detection.
+  - Added `fillGradient`, `imageMask`, `imageContourBorder` (`fit`/`line`), `anotherLayer`, `ai_preview`, `multi-select`/`quantity` bounds, duplicate layer/option ID checks, real ISO calendar date validation, and unreferenced-file warnings.
+- Added `--ensure-transparent-base` flag to `scripts/pack_pixozy_zip.py` to auto-generate an exact `800×800` transparent RGBA PNG using Python stdlib only.
+- Added exact copy-paste JSON snippets for `fillGradient`, `imageMask`, clipart (`option: 1`), shared image consumers (`option: 4`), `imageQrCode`, and exact `tools.image*` keys for all 16 dynamic/vector engines.
+- Added automated unit test suite (`tests/test_skill.py`).
+
 ## [1.0.0] - 2026-12-13
 
 ### Added

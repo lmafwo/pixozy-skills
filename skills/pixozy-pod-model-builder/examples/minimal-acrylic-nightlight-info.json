@@ -117,11 +117,11 @@
               "previewShow": true
             },
             "imageUpload": {
-              "type": 3,
+              "type": 2,
               "title": "Upload Photo for AI Line-Art / Figurine",
               "requiredOn": true,
               "initialFit": "contain",
-              "containAlign": "bottom",
+              "containAlign": "bottom-center",
               "orderedProcessing": {
                 "order": ["crop", "generate"],
                 "prompt": "Warm minimalist glowing line-art portrait on pure solid black background, clean crisp edges, no text",

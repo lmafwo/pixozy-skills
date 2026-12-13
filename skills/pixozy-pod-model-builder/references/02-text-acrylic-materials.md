@@ -55,7 +55,19 @@ When `tools.textAlign === "center"`, Pixozy uses `tools.left` directly as the SV
 ```
 
 ### Additional Text Capabilities
-- **Gradient Fill**: `tools.fillGradient` + `tools.fillAlpha` + `tools.strokeAlpha` (for ordinary single-line text; cannot combine with `curveEnable`/`ellipseArc`/embroidery/background/buyer recolor).
+- **Gradient Fill (`tools.fillGradient`)**: Static continuous linear gradient on ordinary single-line text (cannot combine with `curveEnable`/`ellipseArc`, `effects`, `backgroundEnabled`, or buyer color control):
+  ```json
+  "fillGradient": {
+    "type": "linear",
+    "units": "percentage",
+    "x1": 0, "y1": 0, "x2": 1, "y2": 0,
+    "stops": [
+      { "offset": 0, "color": "#f59e0b", "alpha": 1 },
+      { "offset": 1, "color": "#ec4899", "alpha": 1 }
+    ]
+  }
+  ```
+  Rules: `x1/y1/x2/y2` in `0..1` (not identical start/end), `stops.length >= 2`, `offset` and `alpha` in `0..1`, `color` `#rrggbb`. Also supports `tools.fillAlpha` and `tools.strokeAlpha`.
 - **10-Point Warp**: `tools.warp` (cannot combine with `curveEnable`, `ellipseArc`, `skewEnable`, `shadowEnabled`, `effects`, `strokeWidth > 0`, `letterSpacing !== 0`).
 - **Vertical Text**: `tools.vertical: true` (can consume single-line text via `property.anotherLayer.layer`).
 - **Pattern-Filled Text**: `property.base_text.backgroundEnabled: true` + `backgroundUrl` (or bound image layer).

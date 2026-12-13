@@ -61,8 +61,9 @@ Observe the **6 non-negotiable Pixozy rules** (full details in `references/01-zi
 Use the bundled helper scripts (require Python 3; Pillow optional for pixel-dimension verification):
 
 ```bash
-# Pack staged directory (must contain uploads/custom/export/info.txt) and auto-validate
-python3 scripts/pack_pixozy_zip.py ./staged_dir ./out/my-product.zip
+# Pack staged directory (must contain uploads/custom/export/info.txt), auto-create 800x800 transparent base if needed, and validate
+python3 scripts/pack_pixozy_zip.py ./staged_dir ./out/my-product.zip \
+  --ensure-transparent-base uploads/pixozy/my-product/transparent-800x800.png
 
 # Or validate any existing Pixozy ZIP
 python3 scripts/validate_pixozy_zip.py ./out/my-product.zip
