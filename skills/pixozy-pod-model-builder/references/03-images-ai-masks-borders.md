@@ -5,9 +5,12 @@
 | `option` | Mode | Key Properties |
 | :---: | :--- | :--- |
 | `0` | Static image (mockup bg, decoration, sheen) | `tools.src`, `renderToCanvas`, `previewShow` |
-| `1` | Clipart selector | `property.clipart` + `clipart_categories[]` |
-| `3` | Buyer Photo Upload (with optional mask / AI) | `property.imageUpload` |
+| `1` | Single Clipart selector (e.g., eyes, glasses, icons) | `property.clipart` + `clipart_categories[]` |
+| `2` | Grouped Clipart selector (`clipartGroup` + `categoryFollow`) | `property.clipartGroup` + top-level `resource` parent/child tree (see `06-clipart-parts-and-ai-assets.md`) |
+| `3` | Buyer Photo Upload / AI Generation (with optional mask / AI) | `property.imageUpload` |
 | `4` | Shared Image Consumer (reuses another upload) | `property.anotherLayer.layer` (source layer ID string) |
+| `5` | Map layer | `property.map` (see `05-dynamic-vectors-calendar.md`) |
+| `6` | Image Text / Picture Letters (Scrabble / floral alphabet) | `property.imageText` + `clipartCategoryId` |
 
 ### Clipart Layer Snippet (`option: 1`)
 ```json
@@ -203,7 +206,10 @@ In `info.txt`, `property.imageUpload.type` controls crop vs reposition mode:
 - `trimTransparentBounds: true` requires `removeSolidBlackBackdrop: true`, `initialFit: "contain"`, AND an explicit valid `containAlign` (e.g. `"bottom-center"`).
 
 ### Pattern B: Direct AI Processing (`aiProcessing`)
-Supports both photo-to-image (`{{photoToken}}` + optional text/option variables) and pure text-to-image (`mode: "text-to-image"`):
+Supports **three** flexible sub-modes (see [`references/06-clipart-parts-and-ai-assets.md`](./06-clipart-parts-and-ai-assets.md) for full multi-layer examples):
+1. **Photo + Fixed Reference + Text/Option Variables**: Use exact photo token `{当前上传图片}` (single braces, NOT `{{...}}`!) + optional `referenceImage` + optional `promptInputs`.
+2. **Photo + Dynamic Clipart Style Reference (`referenceLayerId`)**: Bind an independent `clipart` (`option: 1`) or `clipartGroup` (`option: 2`) layer so the buyer's chosen clipart becomes the AI reference image (cannot combine with fixed `referenceImage`/`baseImage`).
+3. **Pure Text-to-Image (`mode: "text-to-image"`)**: No buyer upload needed; drives generation solely from `promptInputs` (buyer text/option layers). Must NOT set `referenceImage`, `baseImage`, `referenceLayerId`, or `{当前上传图片}`.
 
 ```json
 "imageUpload": {
@@ -213,13 +219,20 @@ Supports both photo-to-image (`{{photoToken}}` + optional text/option variables)
   "initialFit": "cover",
   "aiProcessing": {
     "enabled": true,
-    "prompt": "Transform the person in {{photoToken}} into a warm watercolor Valentine illustration, clean white background, no text",
+    "prompt": "Transform the person in {当前上传图片} into a warm watercolor illustration for {City}, clean white background, no text",
     "referenceImage": "/uploads/pixozy/my-product/style-ref.png",
+    "promptInputs": [
+      { "token": "City", "layerId": "401", "kind": "text" }
+    ],
     "allowRegenerate": true
   }
 }
 ```
-> Note: If both `orderedProcessing` and `aiProcessing` are present on a layer, `orderedProcessing` takes precedence.
+**Strict Validation Rules for `aiProcessing`**:
+- Every single-brace `{token}` in `prompt` (other than `{当前上传图片}`) MUST be declared in `promptInputs`, and every declared `promptInputs[].token` MUST appear in `prompt` (double braces `{{...}}` are literal text).
+- `promptInputs[].kind`: `"text"` (or omitted) must reference an independent `text`/`paragraph` layer; `"option"` must reference an independent `option` layer with non-empty options.
+- `referenceImage` / `baseImage` must be either a bundled `/uploads/...` path inside the ZIP (rewritten to HTTPS on import) or an `https://` URL; `referenceImage`, `baseImage`, and `referenceLayerId` are mutually exclusive.
+- Cannot combine `orderedProcessing` with `aiProcessing.enabled: true`.
 
 ---
 

@@ -2,6 +2,17 @@
 
 All notable changes to `pixozy-skills` will be documented in this file.
 
+## [1.2.0] - 2026-12-15
+
+### Added
+- **Modular Part-Replacement Clipart & AI Asset Playbook (`references/06-clipart-parts-and-ai-assets.md`)**: Complete authoring guide for external AI agents covering swappable local parts (eyes, hats, glasses, hairstyles, outfits), shared-canvas vs sub-box alignment, zoomed swatch thumbnails (`thumb_image` vs `origin_image`), optional `layerToggle`, grouped cliparts (`option: 2`, `clipartGroup`), pose-linked switching (`categoryFollow` + `grouped_reposition`), all 5 Pixozy runtime AI patterns, and a step-by-step part generation & alignment workflow.
+- **Modular Clipart + AI Example (`examples/modular-character-clipart-ai-info.json`)**: Copy-ready end-to-end example combining grouped pet poses (`clipartGroup`), swappable eyes (`clipart` with zoomed swatches), pose-linked hats (`categoryFollow` + `grouped_reposition` + `layerToggle`), custom text, and clipart-referenced AI photo generation (`referenceLayerId` + `promptInputs` + `{当前上传图片}`).
+- **Clipart Alignment & Verification CLI (`scripts/prepare_clipart_part.py`)**: Helper with `align`, `thumb`, and `composite` subcommands so agents can snap raw transparent parts onto a shared canvas with 0px drift, emit zoomed `256×256` swatch thumbnails, and composite visual alignment checks before packing.
+- **Strict ClipartGroup & AI Contract Validation in `scripts/validate_pixozy_zip.py`**: Added zero-dependency validation for `clipartGroup` (`categoryFollow` source/child category checks, `grouped_reposition`, `defaultOptionIdsByCategoryId`), `clipart_reposition`, and `aiProcessing` (`mode: "text-to-image"`, `{当前上传图片}` token, `promptInputs` 1-to-1 template/layer binding, `referenceLayerId` clipart target checks, and HTTPS/`/uploads/...` reference validation).
+
+### Fixed
+- Corrected `references/03-images-ai-masks-borders.md` AI photo token documentation from `{{photoToken}}` to Pixozy's exact single-brace `{当前上传图片}` token and documented all 7 `individuation_image.option` modes (`0..6`).
+
 ## [1.1.1] - 2026-12-13
 
 ### Fixed

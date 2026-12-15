@@ -4,10 +4,12 @@ description: >-
   Design, generate, configure, and package import-ready Pixozy POD customization
   model ZIPs (`uploads/custom/export/info.txt` + assets + fonts) without needing
   access to Pixozy's source code. Use when creating or iterating personalized POD
-  products for Shopify, Shopline, or Shoplazza in Pixozy — including acrylic/glass
-  light effects, 3D embroidery, custom jewelry chains, AI image generation &
-  ordered photo processing, additional paid options (add-on fees & quantities),
-  curved text, calendars, maps, and preview-vs-production separation.
+  products for Shopify, Shopline, or Shoplazza in Pixozy — including modular
+  part-replacement cliparts (swappable eyes, hats, hair, outfits, linked clipart
+  groups & categoryFollow), AI image generation (photo + clipart style reference,
+  text-to-image, dynamic promptInputs & ordered photo processing), acrylic/glass
+  light effects, 3D embroidery, custom jewelry chains, paid option add-on fees
+  & quantities, curved text, calendars, maps, and preview-vs-production separation.
 ---
 
 # Pixozy POD Model Builder
@@ -30,13 +32,15 @@ Follow these 5 steps whenever a user asks to design or adapt a POD product for P
 
 ### Step 1: Plan the Product & Select Pixozy Capabilities
 Map the product brief to Pixozy's native capabilities before generating assets:
+- **Modular Part-Replacement Cliparts (局部替换剪贴画)**: Mix-and-match swappable eyes, hats, hair, glasses, poses, and pet outfits using single clipart (`option: 1`), multi-level clipart groups (`option: 2`, `clipartGroup`), automatic linked switching (`categoryFollow` + `grouped_reposition`), optional part toggles (`layerToggle`), and zoomed `thumb_image` swatches paired with pixel-aligned full-frame `origin_image` PNGs.
+- **Photo & AI Customization**: Buyer upload (`option: 3`), fixed transparency masks (`customShape` / `imageMask`), transparent contour stickers (`tools.imageContourBorder`), deterministic AI pipelines (`orderedProcessing`), photo/text/option/clipart-driven AI (`aiProcessing` with `{当前上传图片}`, `promptInputs`, `referenceLayerId`, or pure `mode: "text-to-image"`), and multi-reference AI preview (`ai_preview`).
 - **Material / Lighting Effects**: Acrylic LED/edge-glow (`base_text.acrylicPreset`), 3D embroidery (`tools.effects` + `tools.embroideryThreads`), metallic/laser engraving, ring inner-surface engraving (`tools.ringSurface`), night-light glow, optical glass reflection overlay.
-- **Photo & AI Customization**: Buyer upload (`option: 3`), fixed transparency masks (`customShape` / `imageMask`), transparent contour stickers (`tools.imageContourBorder`), AI image processing (`imageUpload.aiProcessing` or `imageUpload.orderedProcessing`), multi-reference AI preview (`ai_preview`).
 - **Monetization & Upsells (附加费)**: Paid option add-ons (`base_option.priceOn: true` + `price.value`), multi-select (`multiple: true`), per-option independent quantities (`quantity`), conditional layer visibility (`condition`).
 - **Dynamic & Native Vector Engines**: Curved text (`ellipseArc` + `curveEnable: true`), 10-point text warp, `calendar` (heart/circle/rect highlight + per-part colors), `jewelry-chain`, `map`, `moon-phase`, `star-map`, `qrcode`, and 13+ native vector generators.
 
 Read only the specific reference file(s) needed for the requested product:
 - Always read: [`references/01-zip-contract-and-pitfalls.md`](./references/01-zip-contract-and-pitfalls.md)
+- Modular cliparts (eyes/hats/hair), linked `clipartGroup`, AI combos & asset alignment: [`references/06-clipart-parts-and-ai-assets.md`](./references/06-clipart-parts-and-ai-assets.md)
 - Text, acrylic, embroidery, laser, ring: [`references/02-text-acrylic-materials.md`](./references/02-text-acrylic-materials.md)
 - Images, masks, contour borders, AI generation: [`references/03-images-ai-masks-borders.md`](./references/03-images-ai-masks-borders.md)
 - Options, additional fees, quantities, conditions: [`references/04-options-fees-conditions.md`](./references/04-options-fees-conditions.md)
@@ -44,7 +48,8 @@ Read only the specific reference file(s) needed for the requested product:
 
 ### Step 2: Prepare Clean, Copyright-Safe Assets
 - Generate or prepare **blank product mockups** (no hardcoded text on the plaque/mug/garment so text remains editable in Pixozy).
-- Cut subject illustrations to **clean transparent PNGs** (no white fringe).
+- Cut subject illustrations and replaceable local parts (eyes, hats, glasses, hairstyles) to **clean transparent PNGs** (no white fringe).
+- For modular part-replacement products, use `scripts/prepare_clipart_part.py` to align parts onto a shared transparent master canvas (0px drift), auto-crop `256×256` zoomed swatch thumbnails (`thumb_image`), and render multi-part composite checks before packing.
 - Measure exact printable bounding boxes (in canvas pixels, e.g. `1600×1600`) so every layer aligns cleanly inside the physical plaque/frame.
 - Always include an `800×800` transparent PNG (`transparent-800x800.png`) for `plan_config.imported_previews` and an `800×800` cover image for `preview_image`.
 
@@ -89,5 +94,7 @@ Before handing a ZIP to the merchant:
 | [`references/03-images-ai-masks-borders.md`](./references/03-images-ai-masks-borders.md) | Image modes (`0/1/3/4`), `customShape` & `imageMask`, `imageContourBorder`, `aiProcessing`, `orderedProcessing`, `ai_preview`, `multi_image` |
 | [`references/04-options-fees-conditions.md`](./references/04-options-fees-conditions.md) | Paid add-ons (`priceOn` + `price.value`), multi-select & per-item quantity limits, conditional display (`condition`), availability, color/clipart links |
 | [`references/05-dynamic-vectors-calendar.md`](./references/05-dynamic-vectors-calendar.md) | `calendar` (heart/circle/rect + part colors + date rules), `jewelry-chain`, `map`, `moon-phase`, `star-map`, `qrcode`, 13 native vector engines |
+| [`references/06-clipart-parts-and-ai-assets.md`](./references/06-clipart-parts-and-ai-assets.md) | Modular part-replacement cliparts (eyes/hats/hair), `clipartGroup` + `categoryFollow` + `grouped_reposition`, 5 runtime AI modes (`{当前上传图片}`, `promptInputs`, `referenceLayerId`, `text-to-image`), and Agent-side part alignment playbook |
 | [`examples/minimal-acrylic-nightlight-info.json`](./examples/minimal-acrylic-nightlight-info.json) | Copy-ready example: acrylic LED text + paid wooden base fee upsell + AI photo upload |
 | [`examples/minimal-calendar-polaroid-info.json`](./examples/minimal-calendar-polaroid-info.json) | Copy-ready example: rounded photo mask + Valentine heart calendar + preview-only optical glass sheen |
+| [`examples/modular-character-clipart-ai-info.json`](./examples/modular-character-clipart-ai-info.json) | Copy-ready example: grouped base character + swappable eyes + `categoryFollow` hats (`grouped_reposition` + `layerToggle`) + clipart-referenced AI photo generation |

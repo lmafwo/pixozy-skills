@@ -108,8 +108,12 @@ def build_stage_from_example(stage: Path, example_name: str):
 
 
 class TestPixozySkillScripts(unittest.TestCase):
-    def test_pack_and_validate_both_examples_pass(self):
-        for ex in ("minimal-acrylic-nightlight-info.json", "minimal-calendar-polaroid-info.json"):
+    def test_pack_and_validate_all_examples_pass(self):
+        for ex in (
+            "minimal-acrylic-nightlight-info.json",
+            "minimal-calendar-polaroid-info.json",
+            "modular-character-clipart-ai-info.json",
+        ):
             with tempfile.TemporaryDirectory() as tmp:
                 stage = Path(tmp) / "stage"
                 out_zip = Path(tmp) / f"{ex}.zip"
@@ -246,6 +250,124 @@ class TestPixozySkillScripts(unittest.TestCase):
                 zf.writestr("uploads/custom/export/info.txt", "{}")
             errors, _, _ = validate_zip(bad)
             self.assertTrue(any("Unsafe ZIP entry path" in e for e in errors), errors)
+
+    def test_catches_invalid_clipart_category_follow_and_grouped_reposition(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            stage = Path(tmp) / "stage"
+            out_zip = Path(tmp) / "bad_follow.zip"
+            data = build_stage_from_example(stage, "modular-character-clipart-ai-info.json")
+            for l in data["templates"][0]["layers"]:
+                if l["id"] == 303:
+                    # Unknown child category + invalid reposition dimensions
+                    l["property"]["clipartGroup"]["categoryFollow"]["categoryIdsBySourceCategoryId"] = {"999": 301, "102": 998}
+                    l["tools"]["grouped_reposition"]["301"]["width"] = 0
+            (stage / "uploads/custom/export/info.txt").write_text(json.dumps(data), encoding="utf-8")
+            pack_zip(stage, out_zip)
+            errors, _, _ = validate_zip(out_zip)
+            self.assertTrue(any("source category 999" in e for e in errors), errors)
+            self.assertTrue(any("target category 998" in e for e in errors), errors)
+            self.assertTrue(any("grouped_reposition[301].width" in e for e in errors), errors)
+
+    def test_catches_ai_processing_prompt_tokens_reference_layer_and_text_to_image(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            stage = Path(tmp) / "stage"
+            out_zip = Path(tmp) / "bad_ai.zip"
+            data = build_stage_from_example(stage, "modular-character-clipart-ai-info.json")
+            for l in data["templates"][0]["layers"]:
+                if l["id"] == 501:
+                    ai = l["property"]["imageUpload"]["aiProcessing"]
+                    # Undeclared token + unused promptInput + non-clipart referenceLayerId + conflicting referenceImage
+                    ai["prompt"] = "Draw {当前上传图片} with {UndeclaredVar}"
+                    ai["referenceLayerId"] = "401"  # text layer, NOT clipart!
+                    ai["referenceImage"] = "http://insecure.example/ref.png"
+            (stage / "uploads/custom/export/info.txt").write_text(json.dumps(data), encoding="utf-8")
+            pack_zip(stage, out_zip)
+            errors, _, _ = validate_zip(out_zip)
+            self.assertTrue(any("undeclared token '{UndeclaredVar}'" in e for e in errors), errors)
+            self.assertTrue(any("unused token(s): ['PetName']" in e for e in errors), errors)
+            self.assertTrue(any("cannot combine with fixed referenceImage" in e for e in errors), errors)
+            self.assertTrue(any("must target an independent clipart" in e for e in errors), errors)
+            self.assertTrue(any("must use an https:// URL" in e for e in errors), errors)
+
+        # Also check pure text-to-image forbids photo token & referenceLayerId
+        with tempfile.TemporaryDirectory() as tmp:
+            stage = Path(tmp) / "stage"
+            out_zip = Path(tmp) / "bad_t2i.zip"
+            data = build_stage_from_example(stage, "modular-character-clipart-ai-info.json")
+            for l in data["templates"][0]["layers"]:
+                if l["id"] == 501:
+                    l["property"]["imageUpload"]["aiProcessing"] = {
+                        "mode": "text-to-image",
+                        "enabled": True,
+                        "prompt": "Paint {当前上传图片} for {PetName}",
+                        "referenceLayerId": "301",
+                        "promptInputs": [{"token": "PetName", "layerId": "401", "kind": "text"}],
+                    }
+            (stage / "uploads/custom/export/info.txt").write_text(json.dumps(data), encoding="utf-8")
+            pack_zip(stage, out_zip)
+            errors, _, _ = validate_zip(out_zip)
+            self.assertTrue(any("mode='text-to-image' cannot combine" in e for e in errors), errors)
+            self.assertTrue(any("cannot contain {当前上传图片}" in e for e in errors), errors)
+
+    def test_prepare_clipart_part_align_thumb_and_composite(self):
+        from prepare_clipart_part import (
+            _SimpleRGBA,
+            _read_png_rgba,
+            _write_png_rgba,
+            align_part_to_canvas,
+            composite_layers,
+            make_zoomed_thumbnail,
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            # Create a small red "hat" off-center inside a 200x200 transparent PNG
+            raw_hat = _SimpleRGBA.new(200, 200, (0, 0, 0, 0))
+            for y in range(30, 60):
+                for x in range(50, 110):
+                    i = (y * 200 + x) * 4
+                    raw_hat.pixels[i : i + 4] = bytes((220, 40, 40, 255))
+            raw_hat_path = t / "raw-hat.png"
+            _write_png_rgba(raw_hat, raw_hat_path)
+
+            aligned_path = t / "hat-aligned.png"
+            thumb_path = t / "thumb-hat.png"
+            align_part_to_canvas(
+                raw_hat_path,
+                aligned_path,
+                canvas_size=(400, 400),
+                anchor=(100, 40, 200, 100),
+                align="bottom-center",
+                thumb_path=thumb_path,
+                thumb_size=128,
+            )
+            aligned = _read_png_rgba(aligned_path)
+            self.assertEqual((aligned.width, aligned.height), (400, 400))
+            bbox = aligned.getbbox()
+            self.assertIsNotNone(bbox)
+            self.assertEqual(bbox[3], 140)  # bottom-center anchored at y = 40 + 100
+            self.assertGreaterEqual(bbox[0], 100)
+            self.assertLessEqual(bbox[2], 300)
+
+            thumb = _read_png_rgba(thumb_path)
+            self.assertEqual((thumb.width, thumb.height), (128, 128))
+            tbbox = thumb.getbbox()
+            self.assertIsNotNone(tbbox)
+            self.assertGreater(tbbox[2] - tbbox[0], 90)
+
+            # Standalone thumb + composite check
+            thumb2 = t / "thumb2.png"
+            make_zoomed_thumbnail(aligned_path, thumb2, size=64, bg_color="#f8f9fb")
+            self.assertEqual(read_image_dimensions(thumb2.read_bytes()), (64, 64))
+
+            base_path = t / "base.png"
+            _write_png_rgba(_SimpleRGBA.new(400, 400, (20, 80, 160, 255)), base_path)
+            comp_path = t / "comp.png"
+            composite_layers([base_path, aligned_path], comp_path, bg_color="#ffffff")
+            comp = _read_png_rgba(comp_path)
+            self.assertEqual((comp.width, comp.height), (400, 400))
+            self.assertEqual(comp.getpixel((200, 110))[:3], (220, 40, 40))
+            self.assertEqual(comp.getpixel((10, 10))[:3], (20, 80, 160))
 
 
 if __name__ == "__main__":

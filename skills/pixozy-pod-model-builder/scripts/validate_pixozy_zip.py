@@ -24,6 +24,12 @@ HEX6_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 HEX68_RE = re.compile(r"^#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?$")
 ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 WIN_DRIVE_RE = re.compile(r"^[a-zA-Z]:")
+POS_INT_STR_RE = re.compile(r"^[1-9]\d*$")
+UPLOAD_AI_PHOTO_TOKEN = "{当前上传图片}"
+PROMPT_TOKEN_RE = re.compile(r"\{\{[^{}｛｝]*\}\}|\{([^{}｛｝]+)\}")
+STRAY_BRACE_RE = re.compile(r"[{}｛｝]")
+FORBIDDEN_TOKEN_CHARS_RE = re.compile(r"[{}｛｝\x00-\x1f]")
+FORBIDDEN_PROTO_IDS = {"__proto__", "constructor", "prototype"}
 
 VALID_ACRYLIC_PRESETS = {"warmLed", "coolLed", "noLight", "mountedWarmLed"}
 VALID_HIGHLIGHT_ICONS = {"heart", "circle", "rect", "custom", "customImage"}
@@ -245,12 +251,59 @@ def check_range(val: Any, lo: float, hi: float, label: str, errors: List[str]):
         errors.append(f"{label} must be a number in [{lo}, {hi}] (got {val!r})")
 
 
+def _is_pos_int(v: Any) -> bool:
+    return isinstance(v, int) and not isinstance(v, bool) and v > 0
+
+
+def collect_clipart_category_tree(data: Dict[str, Any]) -> Tuple[Dict[int, Set[int]], Set[int]]:
+    """Collect parent->children clipart category mappings from top-level resource & clipart_categories."""
+    children_by_parent: Dict[int, Set[int]] = {}
+    all_cat_ids: Set[int] = set()
+
+    def register(cat_id: Any, pid: Any) -> None:
+        if _is_pos_int(cat_id):
+            all_cat_ids.add(cat_id)
+            if _is_pos_int(pid):
+                children_by_parent.setdefault(pid, set()).add(cat_id)
+
+    def walk_resource(node: Any) -> None:
+        if isinstance(node, list):
+            for item in node:
+                walk_resource(item)
+        elif isinstance(node, dict):
+            cat = node.get("category")
+            if isinstance(cat, dict):
+                ctype = cat.get("category_type")
+                if ctype in (None, "", "clipart_category") or node.get("type") == "clipart":
+                    register(cat.get("id"), cat.get("pid"))
+            elif node.get("category_type") in (None, "", "clipart_category") and _is_pos_int(node.get("id")):
+                register(node.get("id"), node.get("pid"))
+
+    walk_resource(data.get("resource"))
+    walk_resource(data.get("clipart_categories"))
+    return children_by_parent, all_cat_ids
+
+
+def _validate_clipart_placement(val: Any, label: str, errors: List[str]) -> None:
+    if not isinstance(val, dict):
+        errors.append(f"{label} must be an object")
+        return
+    for k in ("left", "top", "angle"):
+        if k in val and not is_finite_num(val[k]):
+            errors.append(f"{label}.{k} must be a finite number")
+    for k in ("width", "height"):
+        if not is_finite_num(val.get(k)) or val[k] <= 0:
+            errors.append(f"{label}.{k} must be a positive finite number")
+
+
 def validate_template(
     tpl: Any,
     t_idx: int,
     total_templates: int,
     errors: List[str],
     warnings: List[str],
+    clipart_children_by_parent: Optional[Dict[int, Set[int]]] = None,
+    clipart_category_ids: Optional[Set[int]] = None,
 ) -> Tuple[List[str], List[str], int]:
     prefix = f"Template[{t_idx}] " if total_templates > 1 else ""
     if not isinstance(tpl, dict):
@@ -266,6 +319,7 @@ def validate_template(
     option_items_by_layer: Dict[int, Set[int]] = {}
     layer_ids: Set[int] = set()
     layer_id_strs: Set[str] = set()
+    layers_by_id_str: Dict[str, Dict[str, Any]] = {}
     for l in layers:
         lid = l.get("id")
         if not isinstance(lid, int):
@@ -275,6 +329,7 @@ def validate_template(
                 errors.append(f"{prefix}Duplicate layer id: {lid}")
             layer_ids.add(lid)
             layer_id_strs.add(str(lid))
+            layers_by_id_str[str(lid)] = l
             if "layer_id" in l and l["layer_id"] != lid:
                 warnings.append(f"{prefix}Layer {lid} ({l.get('title', '')}): layer_id ({l['layer_id']}) differs from id ({lid})")
         if l.get("type") == "option":
@@ -478,6 +533,200 @@ def validate_template(
                             f"{loc}: trimTransparentBounds requires removeSolidBlackBackdrop=true, "
                             f"initialFit='contain', and valid containAlign"
                         )
+
+        # f2. ImageUpload aiProcessing strict checks (matching Pixozy artwork.ts & upload-ai-prompt-inputs.ts)
+        if "aiProcessing" in iu and iu["aiProcessing"] is not None:
+            ai = iu["aiProcessing"]
+            if not isinstance(ai, dict):
+                errors.append(f"{loc}: imageUpload.aiProcessing must be an object")
+            else:
+                mode = ai.get("mode")
+                if mode is not None and mode != "text-to-image":
+                    errors.append(f"{loc}: aiProcessing.mode must be omitted or 'text-to-image' (got {mode!r})")
+                prompt_val = ai.get("prompt")
+                base_img = ai.get("baseImage")
+                ref_img = ai.get("referenceImage")
+                ref_layer_id = ai.get("referenceLayerId")
+                prompt_inputs = ai.get("promptInputs")
+
+                if mode == "text-to-image":
+                    if base_img or ref_img or ref_layer_id:
+                        errors.append(f"{loc}: aiProcessing mode='text-to-image' cannot combine with baseImage, referenceImage, or referenceLayerId")
+                    if isinstance(prompt_val, str) and UPLOAD_AI_PHOTO_TOKEN in prompt_val:
+                        errors.append(f"{loc}: aiProcessing mode='text-to-image' prompt cannot contain {UPLOAD_AI_PHOTO_TOKEN}")
+
+                if ref_img and base_img:
+                    errors.append(f"{loc}: aiProcessing.referenceImage cannot combine with baseImage")
+                if ref_layer_id is not None:
+                    if not isinstance(ref_layer_id, str) or not ref_layer_id.strip() or len(ref_layer_id) > 256 or ref_layer_id in FORBIDDEN_PROTO_IDS:
+                        errors.append(f"{loc}: aiProcessing.referenceLayerId must be a valid non-empty layer ID string")
+                    else:
+                        if ref_img or base_img:
+                            errors.append(f"{loc}: aiProcessing.referenceLayerId cannot combine with fixed referenceImage/baseImage")
+                        target = layers_by_id_str.get(ref_layer_id)
+                        if target is None or ref_layer_id == str(lid):
+                            errors.append(f"{loc}: aiProcessing.referenceLayerId '{ref_layer_id}' must reference another layer on the same template")
+                        else:
+                            t_inv = (target.get("property") or {}).get("individuation_image") or {}
+                            if target.get("type") != "image" or t_inv.get("option") not in (1, 2):
+                                errors.append(
+                                    f"{loc}: aiProcessing.referenceLayerId '{ref_layer_id}' must target an independent clipart (option: 1) or clipartGroup (option: 2) image layer"
+                                )
+
+                declared_tokens: Set[str] = set()
+                if prompt_inputs is not None:
+                    max_inputs = 31 if ref_layer_id else 32
+                    if not isinstance(prompt_inputs, list) or len(prompt_inputs) == 0 or len(prompt_inputs) > max_inputs:
+                        errors.append(f"{loc}: aiProcessing.promptInputs must be an array of 1 to {max_inputs} entries")
+                    else:
+                        for pi, entry in enumerate(prompt_inputs):
+                            if not isinstance(entry, dict):
+                                errors.append(f"{loc}: aiProcessing.promptInputs[{pi}] must be an object")
+                                continue
+                            bad_keys = sorted(set(entry.keys()) - {"token", "layerId", "kind"})
+                            if bad_keys:
+                                errors.append(f"{loc}: aiProcessing.promptInputs[{pi}] has unsupported keys: {bad_keys}")
+                            tok = entry.get("token")
+                            ref_lid = entry.get("layerId")
+                            kind = entry.get("kind")
+                            if (
+                                not isinstance(tok, str)
+                                or not tok
+                                or tok != tok.strip()
+                                or len(tok) > 128
+                                or FORBIDDEN_TOKEN_CHARS_RE.search(tok)
+                                or tok == "当前上传图片"
+                            ):
+                                errors.append(f"{loc}: aiProcessing.promptInputs[{pi}].token '{tok}' is invalid")
+                            elif tok in declared_tokens:
+                                errors.append(f"{loc}: aiProcessing.promptInputs[{pi}] duplicate token '{tok}'")
+                            else:
+                                declared_tokens.add(tok)
+                            if kind is not None and kind not in ("text", "option"):
+                                errors.append(f"{loc}: aiProcessing.promptInputs[{pi}].kind must be 'text' or 'option' (got {kind!r})")
+                            if not isinstance(ref_lid, str) or not ref_lid or ref_lid in FORBIDDEN_PROTO_IDS:
+                                errors.append(f"{loc}: aiProcessing.promptInputs[{pi}].layerId must be a non-empty string")
+                            else:
+                                target = layers_by_id_str.get(ref_lid)
+                                if target is None:
+                                    errors.append(f"{loc}: aiProcessing.promptInputs[{pi}].layerId '{ref_lid}' does not match any layer id")
+                                elif kind == "option":
+                                    bo_t = (target.get("property") or {}).get("base_option") or {}
+                                    opts_t = (bo_t.get("category") or {}).get("apidata") or []
+                                    if target.get("type") != "option" or not opts_t:
+                                        errors.append(f"{loc}: aiProcessing.promptInputs[{pi}] kind='option' must reference an option layer with non-empty apidata")
+                                else:
+                                    if target.get("type") not in ("text", "paragraph"):
+                                        errors.append(f"{loc}: aiProcessing.promptInputs[{pi}] kind='text' must reference a text or paragraph layer")
+
+                if ai.get("enabled") is True:
+                    if not isinstance(prompt_val, str) or not prompt_val.strip():
+                        errors.append(f"{loc}: aiProcessing.enabled=true requires a non-empty prompt")
+                    else:
+                        used_tokens: Set[str] = set()
+                        undeclared_tokens: List[str] = []
+
+                        def _check_tok(m: re.Match[str]) -> str:
+                            full = m.group(0)
+                            if full.startswith("{{") or full == UPLOAD_AI_PHOTO_TOKEN:
+                                return ""
+                            tok_name = m.group(1)
+                            if tok_name not in declared_tokens:
+                                undeclared_tokens.append(tok_name)
+                            else:
+                                used_tokens.add(tok_name)
+                            return ""
+
+                        remaining = PROMPT_TOKEN_RE.sub(_check_tok, prompt_val)
+                        for ut in undeclared_tokens:
+                            errors.append(f"{loc}: aiProcessing.prompt references undeclared token '{{{ut}}}' (add to promptInputs or use {UPLOAD_AI_PHOTO_TOKEN})")
+                        if STRAY_BRACE_RE.search(remaining):
+                            errors.append(f"{loc}: aiProcessing.prompt contains unmatched curly braces")
+                        unused = sorted(declared_tokens - used_tokens)
+                        if unused:
+                            errors.append(f"{loc}: aiProcessing.promptInputs declares unused token(s): {unused}")
+
+                    for img_key, img_val in (("baseImage", base_img), ("referenceImage", ref_img)):
+                        if img_val:
+                            if not isinstance(img_val, str) or not (
+                                img_val.lower().startswith("https://")
+                                or img_val.startswith("/uploads/")
+                                or img_val.startswith("uploads/")
+                            ):
+                                errors.append(f"{loc}: aiProcessing.{img_key} must use an https:// URL or bundled /uploads/... ZIP path")
+
+        # f3. Clipart (option: 1) & ClipartGroup (option: 2) + categoryFollow + reposition checks
+        if ltype == "image":
+            img_opt = (prop.get("individuation_image") or {}).get("option")
+            if "clipart_reposition" in tools and tools["clipart_reposition"] is not None:
+                _validate_clipart_placement(tools["clipart_reposition"], f"{loc} tools.clipart_reposition", errors)
+            if "grouped_reposition" in tools and tools["grouped_reposition"] is not None:
+                gr = tools["grouped_reposition"]
+                if not isinstance(gr, dict):
+                    errors.append(f"{loc}: tools.grouped_reposition must be an object")
+                else:
+                    for cid_k, pl_val in gr.items():
+                        if not isinstance(cid_k, str) or not POS_INT_STR_RE.match(cid_k):
+                            errors.append(f"{loc}: tools.grouped_reposition key '{cid_k}' must be a positive integer string")
+                        else:
+                            _validate_clipart_placement(pl_val, f"{loc} tools.grouped_reposition[{cid_k}]", errors)
+
+            if img_opt == 2:
+                cg = prop.get("clipartGroup")
+                if not isinstance(cg, dict):
+                    errors.append(f"{loc}: individuation_image.option=2 requires property.clipartGroup object")
+                else:
+                    grp = cg.get("group") if isinstance(cg.get("group"), dict) else {}
+                    root_cat_id = grp.get("valueCategoryId")
+                    if not _is_pos_int(root_cat_id):
+                        errors.append(f"{loc}: clipartGroup.group.valueCategoryId must be a positive integer")
+                    elif clipart_category_ids and root_cat_id not in clipart_category_ids:
+                        warnings.append(f"{loc}: clipartGroup root category {root_cat_id} not found in top-level resource/clipart_categories")
+
+                    def_by_cat = cg.get("defaultOptionIdsByCategoryId")
+                    if def_by_cat is not None:
+                        if not isinstance(def_by_cat, dict):
+                            errors.append(f"{loc}: clipartGroup.defaultOptionIdsByCategoryId must be an object")
+                        else:
+                            for ck, ov in def_by_cat.items():
+                                if not isinstance(ck, str) or not POS_INT_STR_RE.match(ck) or not _is_pos_int(ov):
+                                    errors.append(f"{loc}: clipartGroup.defaultOptionIdsByCategoryId entry {ck!r}:{ov!r} requires positive integer IDs")
+
+                    cf = cg.get("categoryFollow")
+                    if cf is not None:
+                        if not isinstance(cf, dict):
+                            errors.append(f"{loc}: clipartGroup.categoryFollow must be an object")
+                        else:
+                            src_raw = cf.get("sourceLayerId")
+                            src_str = str(src_raw) if isinstance(src_raw, (str, int)) and not isinstance(src_raw, bool) and str(src_raw).strip() else ""
+                            cmap = cf.get("categoryIdsBySourceCategoryId")
+                            if not src_str or not isinstance(cmap, dict) or len(cmap) == 0:
+                                errors.append(f"{loc}: clipartGroup.categoryFollow requires sourceLayerId and non-empty categoryIdsBySourceCategoryId")
+                            else:
+                                src_layer = layers_by_id_str.get(src_str)
+                                if src_layer is None or src_str == str(lid):
+                                    errors.append(f"{loc}: clipartGroup.categoryFollow.sourceLayerId '{src_str}' must reference another layer on the same template")
+                                else:
+                                    src_prop = src_layer.get("property") or {}
+                                    src_inv = src_prop.get("individuation_image") or {}
+                                    src_cg = src_prop.get("clipartGroup") or {}
+                                    if src_layer.get("type") != "image" or src_inv.get("option") != 2 or not isinstance(src_cg, dict) or src_cg.get("categoryFollow") is not None:
+                                        errors.append(
+                                            f"{loc}: clipartGroup.categoryFollow.sourceLayerId '{src_str}' must reference an independent clipartGroup (option: 2) layer without categoryFollow"
+                                        )
+                                    else:
+                                        src_root_id = (src_cg.get("group") or {}).get("valueCategoryId")
+                                        src_children = (clipart_children_by_parent or {}).get(src_root_id) if _is_pos_int(src_root_id) else None
+                                        tgt_children = (clipart_children_by_parent or {}).get(root_cat_id) if _is_pos_int(root_cat_id) else None
+                                        for sk, tv in cmap.items():
+                                            if not isinstance(sk, str) or not POS_INT_STR_RE.match(sk) or not _is_pos_int(tv):
+                                                errors.append(f"{loc}: clipartGroup.categoryFollow mapping {sk!r} -> {tv!r} requires positive integer category IDs")
+                                            else:
+                                                sk_int = int(sk)
+                                                if src_children and sk_int not in src_children:
+                                                    errors.append(f"{loc}: clipartGroup.categoryFollow source category {sk_int} is not a child of source root {src_root_id}")
+                                                if tgt_children and tv not in tgt_children:
+                                                    errors.append(f"{loc}: clipartGroup.categoryFollow target category {tv} is not a child of target root {root_cat_id}")
 
         # g. Shared layer (anotherLayer) & ai_preview reference checks
         al = prop.get("anotherLayer")
@@ -695,8 +944,18 @@ def validate_zip(zip_path: Path) -> Tuple[List[str], List[str], Dict[str, Any]]:
         all_production: List[str] = []
         total_layers = 0
 
+        clipart_children_by_parent, clipart_category_ids = collect_clipart_category_tree(data)
+
         for t_idx, tpl in enumerate(templates):
-            prev_only, prod_only, lcount = validate_template(tpl, t_idx, len(templates), errors, warnings)
+            prev_only, prod_only, lcount = validate_template(
+                tpl,
+                t_idx,
+                len(templates),
+                errors,
+                warnings,
+                clipart_children_by_parent=clipart_children_by_parent,
+                clipart_category_ids=clipart_category_ids,
+            )
             all_preview_only.extend(prev_only)
             all_production.extend(prod_only)
             total_layers += lcount

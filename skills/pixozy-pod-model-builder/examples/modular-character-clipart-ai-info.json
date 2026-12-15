@@ -1,0 +1,541 @@
+{
+  "name": "Modular Cartoon Pet & AI Portrait - Pixozy Model",
+  "width": 1600,
+  "high": 1600,
+  "style": "PNG-RGB",
+  "status": "normal",
+  "preview_image": "/uploads/pixozy/modular-pet/cover.jpg",
+  "font": [
+    {
+      "id": 501,
+      "name": "Rounded Display",
+      "url": "/uploads/pixozy/fonts/rounded-display.ttf"
+    }
+  ],
+  "resource": [
+    [
+      {
+        "type": "clipart",
+        "category": {
+          "id": 100,
+          "pid": 0,
+          "name": "Pet Base Pose",
+          "category_type": "clipart_category",
+          "children_type": 1
+        },
+        "list": []
+      },
+      {
+        "type": "clipart",
+        "category": {
+          "id": 101,
+          "pid": 100,
+          "name": "Cat Pose",
+          "category_type": "clipart_category",
+          "children_type": 1
+        },
+        "list": [
+          {
+            "id": 1011,
+            "relation_id": 101,
+            "name": "Orange Tabby",
+            "type": "image",
+            "order": 1,
+            "origin_image": "/uploads/pixozy/modular-pet/cat-orange.png",
+            "thumb_image": "/uploads/pixozy/modular-pet/thumb-cat-orange.png"
+          },
+          {
+            "id": 1012,
+            "relation_id": 101,
+            "name": "Tuxedo Cat",
+            "type": "image",
+            "order": 2,
+            "origin_image": "/uploads/pixozy/modular-pet/cat-tuxedo.png",
+            "thumb_image": "/uploads/pixozy/modular-pet/thumb-cat-tuxedo.png"
+          }
+        ]
+      },
+      {
+        "type": "clipart",
+        "category": {
+          "id": 102,
+          "pid": 100,
+          "name": "Dog Pose",
+          "category_type": "clipart_category",
+          "children_type": 1
+        },
+        "list": [
+          {
+            "id": 1021,
+            "relation_id": 102,
+            "name": "Golden Puppy",
+            "type": "image",
+            "order": 1,
+            "origin_image": "/uploads/pixozy/modular-pet/dog-golden.png",
+            "thumb_image": "/uploads/pixozy/modular-pet/thumb-dog-golden.png"
+          }
+        ]
+      },
+      {
+        "type": "clipart",
+        "category": {
+          "id": 300,
+          "pid": 0,
+          "name": "Pet Hats",
+          "category_type": "clipart_category",
+          "children_type": 1
+        },
+        "list": []
+      },
+      {
+        "type": "clipart",
+        "category": {
+          "id": 301,
+          "pid": 300,
+          "name": "Cat Hats",
+          "category_type": "clipart_category",
+          "children_type": 1
+        },
+        "list": [
+          {
+            "id": 3011,
+            "relation_id": 301,
+            "name": "Santa Hat",
+            "type": "image",
+            "order": 1,
+            "origin_image": "/uploads/pixozy/modular-pet/hat-cat-santa.png",
+            "thumb_image": "/uploads/pixozy/modular-pet/thumb-hat-santa.png"
+          },
+          {
+            "id": 3012,
+            "relation_id": 301,
+            "name": "Beret Hat",
+            "type": "image",
+            "order": 2,
+            "origin_image": "/uploads/pixozy/modular-pet/hat-cat-beret.png",
+            "thumb_image": "/uploads/pixozy/modular-pet/thumb-hat-beret.png"
+          }
+        ]
+      },
+      {
+        "type": "clipart",
+        "category": {
+          "id": 302,
+          "pid": 300,
+          "name": "Dog Hats",
+          "category_type": "clipart_category",
+          "children_type": 1
+        },
+        "list": [
+          {
+            "id": 3021,
+            "relation_id": 302,
+            "name": "Santa Hat",
+            "type": "image",
+            "order": 1,
+            "origin_image": "/uploads/pixozy/modular-pet/hat-dog-santa.png",
+            "thumb_image": "/uploads/pixozy/modular-pet/thumb-hat-santa.png"
+          },
+          {
+            "id": 3022,
+            "relation_id": 302,
+            "name": "Cowboy Hat",
+            "type": "image",
+            "order": 2,
+            "origin_image": "/uploads/pixozy/modular-pet/hat-dog-cowboy.png",
+            "thumb_image": "/uploads/pixozy/modular-pet/thumb-hat-cowboy.png"
+          }
+        ]
+      }
+    ]
+  ],
+  "additional_options": [],
+  "clipart_categories": [],
+  "resourceOther": [
+    "/uploads/pixozy/modular-pet/cover.jpg",
+    "/uploads/pixozy/modular-pet/transparent-800x800.png",
+    "/uploads/pixozy/modular-pet/mockup-bg.jpg",
+    "/uploads/pixozy/modular-pet/cat-orange.png",
+    "/uploads/pixozy/modular-pet/thumb-cat-orange.png",
+    "/uploads/pixozy/modular-pet/cat-tuxedo.png",
+    "/uploads/pixozy/modular-pet/thumb-cat-tuxedo.png",
+    "/uploads/pixozy/modular-pet/dog-golden.png",
+    "/uploads/pixozy/modular-pet/thumb-dog-golden.png",
+    "/uploads/pixozy/modular-pet/eyes-smile.png",
+    "/uploads/pixozy/modular-pet/thumb-eyes-smile.png",
+    "/uploads/pixozy/modular-pet/eyes-wink.png",
+    "/uploads/pixozy/modular-pet/thumb-eyes-wink.png",
+    "/uploads/pixozy/modular-pet/hat-cat-santa.png",
+    "/uploads/pixozy/modular-pet/hat-cat-beret.png",
+    "/uploads/pixozy/modular-pet/hat-dog-santa.png",
+    "/uploads/pixozy/modular-pet/hat-dog-cowboy.png",
+    "/uploads/pixozy/modular-pet/thumb-hat-santa.png",
+    "/uploads/pixozy/modular-pet/thumb-hat-beret.png",
+    "/uploads/pixozy/modular-pet/thumb-hat-cowboy.png",
+    "/uploads/pixozy/modular-pet/sample-ai-badge.png"
+  ],
+  "templates": [
+    {
+      "id": 1,
+      "tid": 1,
+      "name": "Default",
+      "layers": [
+        {
+          "id": 501,
+          "layer_id": 501,
+          "pid": 0,
+          "type": "image",
+          "title": "Optional AI Portrait Badge",
+          "index_layer": 6,
+          "index_preview": 6,
+          "visible": 1,
+          "selectable": 1,
+          "open": 1,
+          "url": "/uploads/pixozy/modular-pet/sample-ai-badge.png",
+          "tools": {
+            "type": "image",
+            "left": 1060,
+            "top": 1020,
+            "width": 320,
+            "height": 320,
+            "angle": 0,
+            "scaleX": 1,
+            "scaleY": 1,
+            "opacity": 1,
+            "originX": "left",
+            "originY": "top",
+            "src": "/uploads/pixozy/modular-pet/sample-ai-badge.png",
+            "strokeWidth": 0
+          },
+          "property": {
+            "individuation_image": {
+              "option": 3,
+              "layerToggle": true,
+              "toggleTitle": "Add AI Owner Portrait Badge",
+              "layerDefaultEnable": false,
+              "renderToCanvas": true,
+              "renderToMirrorCanvas": true,
+              "previewShow": true
+            },
+            "imageUpload": {
+              "type": 2,
+              "title": "Upload Owner Face for AI Badge",
+              "requiredOn": false,
+              "initialFit": "cover",
+              "cropEnabled": true,
+              "cropMode": "fixed",
+              "aiProcessing": {
+                "enabled": true,
+                "prompt": "Stylize the person in {当前上传图片} to match the exact cartoon art style of the reference pet illustration, with a cheerful badge caption for {PetName}, clean white background",
+                "referenceLayerId": "301",
+                "promptInputs": [
+                  {
+                    "token": "PetName",
+                    "layerId": "401",
+                    "kind": "text"
+                  }
+                ],
+                "allowRegenerate": true
+              }
+            }
+          }
+        },
+        {
+          "id": 401,
+          "layer_id": 401,
+          "pid": 0,
+          "type": "text",
+          "title": "Pet Name",
+          "index_layer": 5,
+          "index_preview": 5,
+          "visible": 1,
+          "selectable": 1,
+          "open": 1,
+          "tools": {
+            "type": "text",
+            "left": 800,
+            "top": 1340,
+            "width": 760,
+            "height": 110,
+            "angle": 0,
+            "scaleX": 1,
+            "scaleY": 1,
+            "opacity": 1,
+            "originX": "center",
+            "originY": "center",
+            "text": "Mochi",
+            "fontSize": 88,
+            "fontFamily": "Rounded Display",
+            "fontUrl": "/uploads/pixozy/fonts/rounded-display.ttf",
+            "fill": "#2c221e",
+            "textAlign": "center",
+            "strokeWidth": 0
+          },
+          "property": {
+            "base_text": {
+              "renderToCanvas": true,
+              "renderToMirrorCanvas": true,
+              "previewShow": true
+            },
+            "individuation_text": {
+              "option": 1,
+              "title": "Pet Name",
+              "defaultValue": "Mochi",
+              "placeholder": "Enter pet name...",
+              "requiredOn": true,
+              "minLength": 1,
+              "maxLength": 18
+            }
+          }
+        },
+        {
+          "id": 303,
+          "layer_id": 303,
+          "pid": 0,
+          "type": "image",
+          "title": "Choose Hat",
+          "index_layer": 4,
+          "index_preview": 4,
+          "visible": 1,
+          "selectable": 1,
+          "open": 1,
+          "url": "/uploads/pixozy/modular-pet/hat-cat-santa.png",
+          "tools": {
+            "type": "image",
+            "left": 300,
+            "top": 220,
+            "width": 1000,
+            "height": 1000,
+            "angle": 0,
+            "scaleX": 1,
+            "scaleY": 1,
+            "opacity": 1,
+            "originX": "left",
+            "originY": "top",
+            "src": "/uploads/pixozy/modular-pet/hat-cat-santa.png",
+            "strokeWidth": 0,
+            "grouped_reposition": {
+              "301": { "left": 300, "top": 220, "width": 1000, "height": 1000, "angle": 0 },
+              "302": { "left": 320, "top": 190, "width": 1000, "height": 1000, "angle": -3 }
+            }
+          },
+          "property": {
+            "individuation_image": {
+              "option": 2,
+              "layerToggle": true,
+              "toggleTitle": "Wear a Hat",
+              "layerDefaultEnable": true,
+              "renderToCanvas": true,
+              "renderToMirrorCanvas": true,
+              "previewShow": true
+            },
+            "clipartGroup": {
+              "title": "Choose Hat",
+              "requiredOn": false,
+              "selectFirstChildOnGroupChange": true,
+              "defaultOptionIdsByCategoryId": {
+                "301": 3011,
+                "302": 3021
+              },
+              "categoryFollow": {
+                "sourceLayerId": "301",
+                "categoryIdsBySourceCategoryId": {
+                  "101": 301,
+                  "102": 302
+                }
+              },
+              "group": {
+                "valueCategoryId": 300,
+                "valueDefaultGroup": 301,
+                "valueDefault": 3011,
+                "showType": 1
+              }
+            }
+          }
+        },
+        {
+          "id": 302,
+          "layer_id": 302,
+          "pid": 0,
+          "type": "image",
+          "title": "Choose Eyes",
+          "index_layer": 3,
+          "index_preview": 3,
+          "visible": 1,
+          "selectable": 1,
+          "open": 1,
+          "url": "/uploads/pixozy/modular-pet/eyes-smile.png",
+          "tools": {
+            "type": "image",
+            "left": 300,
+            "top": 220,
+            "width": 1000,
+            "height": 1000,
+            "angle": 0,
+            "scaleX": 1,
+            "scaleY": 1,
+            "opacity": 1,
+            "originX": "left",
+            "originY": "top",
+            "src": "/uploads/pixozy/modular-pet/eyes-smile.png",
+            "strokeWidth": 0
+          },
+          "property": {
+            "individuation_image": {
+              "option": 1,
+              "renderToCanvas": true,
+              "renderToMirrorCanvas": true,
+              "previewShow": true
+            },
+            "clipart": {
+              "title": "Choose Eyes",
+              "requiredOn": true,
+              "category": {
+                "valueCategoryId": 201,
+                "valueDefault": 2011,
+                "showType": 1,
+                "apidata": [
+                  {
+                    "id": 2011,
+                    "relation_id": 201,
+                    "name": "Happy Smile",
+                    "type": "image",
+                    "order": 1,
+                    "origin_image": "/uploads/pixozy/modular-pet/eyes-smile.png",
+                    "thumb_image": "/uploads/pixozy/modular-pet/thumb-eyes-smile.png"
+                  },
+                  {
+                    "id": 2012,
+                    "relation_id": 201,
+                    "name": "Playful Wink",
+                    "type": "image",
+                    "order": 2,
+                    "origin_image": "/uploads/pixozy/modular-pet/eyes-wink.png",
+                    "thumb_image": "/uploads/pixozy/modular-pet/thumb-eyes-wink.png"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "id": 301,
+          "layer_id": 301,
+          "pid": 0,
+          "type": "image",
+          "title": "Choose Pet Pose",
+          "index_layer": 2,
+          "index_preview": 2,
+          "visible": 1,
+          "selectable": 1,
+          "open": 1,
+          "url": "/uploads/pixozy/modular-pet/cat-orange.png",
+          "tools": {
+            "type": "image",
+            "left": 300,
+            "top": 220,
+            "width": 1000,
+            "height": 1000,
+            "angle": 0,
+            "scaleX": 1,
+            "scaleY": 1,
+            "opacity": 1,
+            "originX": "left",
+            "originY": "top",
+            "src": "/uploads/pixozy/modular-pet/cat-orange.png",
+            "strokeWidth": 0
+          },
+          "property": {
+            "individuation_image": {
+              "option": 2,
+              "renderToCanvas": true,
+              "renderToMirrorCanvas": true,
+              "previewShow": true
+            },
+            "clipartGroup": {
+              "title": "Choose Pet Pose",
+              "requiredOn": true,
+              "selectFirstChildOnGroupChange": true,
+              "defaultOptionIdsByCategoryId": {
+                "101": 1011,
+                "102": 1021
+              },
+              "group": {
+                "valueCategoryId": 100,
+                "valueDefaultGroup": 101,
+                "valueDefault": 1011,
+                "showType": 1
+              }
+            }
+          }
+        },
+        {
+          "id": 101,
+          "layer_id": 101,
+          "pid": 0,
+          "type": "image",
+          "title": "Mug Mockup (Preview Only)",
+          "index_layer": 1,
+          "index_preview": 1,
+          "visible": 1,
+          "selectable": 0,
+          "open": 1,
+          "url": "/uploads/pixozy/modular-pet/mockup-bg.jpg",
+          "tools": {
+            "type": "image",
+            "left": 0,
+            "top": 0,
+            "width": 1600,
+            "height": 1600,
+            "angle": 0,
+            "scaleX": 1,
+            "scaleY": 1,
+            "opacity": 1,
+            "originX": "left",
+            "originY": "top",
+            "src": "/uploads/pixozy/modular-pet/mockup-bg.jpg",
+            "strokeWidth": 0
+          },
+          "property": {
+            "individuation_image": {
+              "option": 0,
+              "renderToCanvas": false,
+              "renderToMirrorCanvas": false,
+              "previewShow": true
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "plan_config": {
+    "title": "Default",
+    "type": 1,
+    "imported_previews": {
+      "version": 1,
+      "images": [
+        {
+          "key": "main_preview",
+          "image_url": "/uploads/pixozy/modular-pet/transparent-800x800.png",
+          "width": 800,
+          "height": 800,
+          "layers": [
+            {
+              "type": "print",
+              "artwork_ref": "self",
+              "visible": true,
+              "opacity": 1,
+              "rect": {
+                "left": 0,
+                "top": 0,
+                "width": 800,
+                "height": 800,
+                "angle": 0
+              }
+            }
+          ]
+        }
+      ]
+    }
+  }
+}
