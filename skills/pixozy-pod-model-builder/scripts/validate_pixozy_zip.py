@@ -255,16 +255,28 @@ def _is_pos_int(v: Any) -> bool:
     return isinstance(v, int) and not isinstance(v, bool) and v > 0
 
 
-def collect_clipart_category_tree(data: Dict[str, Any]) -> Tuple[Dict[int, Set[int]], Set[int]]:
-    """Collect parent->children clipart category mappings from top-level resource & clipart_categories."""
+def _as_dict(v: Any) -> Dict[str, Any]:
+    return v if isinstance(v, dict) else {}
+
+
+def collect_clipart_category_tree(
+    data: Dict[str, Any],
+) -> Tuple[Dict[int, Set[int]], Set[int], Dict[int, Set[int]]]:
+    """Collect parent->children clipart categories and category->option IDs from resource & clipart_categories."""
     children_by_parent: Dict[int, Set[int]] = {}
     all_cat_ids: Set[int] = set()
+    options_by_cat: Dict[int, Set[int]] = {}
 
-    def register(cat_id: Any, pid: Any) -> None:
+    def register(cat_id: Any, pid: Any, items: Any = None) -> None:
         if _is_pos_int(cat_id):
             all_cat_ids.add(cat_id)
             if _is_pos_int(pid):
                 children_by_parent.setdefault(pid, set()).add(cat_id)
+            if isinstance(items, list):
+                opt_set = options_by_cat.setdefault(cat_id, set())
+                for item in items:
+                    if isinstance(item, dict) and _is_pos_int(item.get("id")):
+                        opt_set.add(item["id"])
 
     def walk_resource(node: Any) -> None:
         if isinstance(node, list):
@@ -275,13 +287,13 @@ def collect_clipart_category_tree(data: Dict[str, Any]) -> Tuple[Dict[int, Set[i
             if isinstance(cat, dict):
                 ctype = cat.get("category_type")
                 if ctype in (None, "", "clipart_category") or node.get("type") == "clipart":
-                    register(cat.get("id"), cat.get("pid"))
+                    register(cat.get("id"), cat.get("pid"), node.get("list"))
             elif node.get("category_type") in (None, "", "clipart_category") and _is_pos_int(node.get("id")):
-                register(node.get("id"), node.get("pid"))
+                register(node.get("id"), node.get("pid"), node.get("list"))
 
     walk_resource(data.get("resource"))
     walk_resource(data.get("clipart_categories"))
-    return children_by_parent, all_cat_ids
+    return children_by_parent, all_cat_ids, options_by_cat
 
 
 def _validate_clipart_placement(val: Any, label: str, errors: List[str]) -> None:
@@ -304,6 +316,7 @@ def validate_template(
     warnings: List[str],
     clipart_children_by_parent: Optional[Dict[int, Set[int]]] = None,
     clipart_category_ids: Optional[Set[int]] = None,
+    clipart_options_by_cat: Optional[Dict[int, Set[int]]] = None,
 ) -> Tuple[List[str], List[str], int]:
     prefix = f"Template[{t_idx}] " if total_templates > 1 else ""
     if not isinstance(tpl, dict):
@@ -320,9 +333,14 @@ def validate_template(
     layer_ids: Set[int] = set()
     layer_id_strs: Set[str] = set()
     layers_by_id_str: Dict[str, Dict[str, Any]] = {}
-    for l in layers:
+    dict_layers: List[Dict[str, Any]] = []
+    for li, l in enumerate(layers):
+        if not isinstance(l, dict):
+            errors.append(f"{prefix}layers[{li}] must be an object")
+            continue
+        dict_layers.append(l)
         lid = l.get("id")
-        if not isinstance(lid, int):
+        if not isinstance(lid, int) or isinstance(lid, bool):
             errors.append(f"{prefix}Layer missing integer id: {l.get('title', '<untitled>')}")
         else:
             if lid in layer_ids:
@@ -333,20 +351,22 @@ def validate_template(
             if "layer_id" in l and l["layer_id"] != lid:
                 warnings.append(f"{prefix}Layer {lid} ({l.get('title', '')}): layer_id ({l['layer_id']}) differs from id ({lid})")
         if l.get("type") == "option":
-            bo = (l.get("property") or {}).get("base_option") or {}
-            apidata = (bo.get("category") or {}).get("apidata") or []
+            bo = _as_dict(_as_dict(l.get("property")).get("base_option"))
+            apidata = _as_dict(bo.get("category")).get("apidata")
             seen_opt_ids: Set[int] = set()
-            for item in apidata:
-                oid = item.get("id")
-                if isinstance(oid, int):
-                    if oid in seen_opt_ids:
-                        errors.append(f"{prefix}Layer {lid}: duplicate option item id {oid} in category.apidata")
-                    seen_opt_ids.add(oid)
-            option_items_by_layer[lid] = seen_opt_ids
+            if isinstance(apidata, list):
+                for item in apidata:
+                    oid = item.get("id") if isinstance(item, dict) else None
+                    if isinstance(oid, int) and not isinstance(oid, bool):
+                        if oid in seen_opt_ids:
+                            errors.append(f"{prefix}Layer {lid}: duplicate option item id {oid} in category.apidata")
+                        seen_opt_ids.add(oid)
+            if isinstance(lid, int) and not isinstance(lid, bool):
+                option_items_by_layer[lid] = seen_opt_ids
 
     # Check index_layer z-order consistency
-    idx_layers = [l.get("index_layer") for l in layers if isinstance(l.get("index_layer"), int)]
-    if len(idx_layers) == len(layers):
+    idx_layers = [l.get("index_layer") for l in dict_layers if isinstance(l.get("index_layer"), int) and not isinstance(l.get("index_layer"), bool)]
+    if len(idx_layers) == len(dict_layers) and dict_layers:
         if idx_layers != sorted(idx_layers, reverse=True):
             warnings.append(
                 f"{prefix}layers index_layer values {idx_layers} are not strictly descending "
@@ -356,23 +376,29 @@ def validate_template(
     preview_only_layers: List[str] = []
     production_layers: List[str] = []
 
-    for l in layers:
+    for l in dict_layers:
         lid = l.get("id")
         ltype = l.get("type")
         title = l.get("title", "")
         loc = f"{prefix}Layer {lid} ({title})"
-        tools = l.get("tools") or {}
-        prop = l.get("property") or {}
+        raw_tools = l.get("tools")
+        raw_prop = l.get("property")
+        if raw_tools is not None and not isinstance(raw_tools, dict):
+            errors.append(f"{loc}: tools must be an object")
+        if raw_prop is not None and not isinstance(raw_prop, dict):
+            errors.append(f"{loc}: property must be an object")
+        tools = _as_dict(raw_tools)
+        prop = _as_dict(raw_prop)
 
         # Track preview vs production isolation
         if ltype == "image":
-            inv = prop.get("individuation_image") or {}
+            inv = _as_dict(prop.get("individuation_image"))
             if inv.get("renderToCanvas", True) is False:
                 preview_only_layers.append(f"{lid}:{title}")
             else:
                 production_layers.append(f"{lid}:{title}")
         elif ltype in ("text", "paragraph"):
-            bt = prop.get("base_text") or prop.get("base_paragraph") or {}
+            bt = _as_dict(prop.get("base_text") or prop.get("base_paragraph"))
             if bt.get("renderToCanvas", True) is False:
                 preview_only_layers.append(f"{lid}:{title}")
             else:
@@ -472,7 +498,10 @@ def validate_template(
                 errors.append(f"{loc}: imageContourBorder cannot be placed directly on an upload layer (option: 3)")
 
         # f. ImageUpload containAlign & orderedProcessing checks
-        iu = prop.get("imageUpload") or {}
+        raw_iu = prop.get("imageUpload")
+        if raw_iu is not None and not isinstance(raw_iu, dict):
+            errors.append(f"{loc}: property.imageUpload must be an object")
+        iu = _as_dict(raw_iu)
         if "initialFit" in iu and iu["initialFit"] not in ("cover", "contain"):
             errors.append(f"{loc}: imageUpload.initialFit must be 'cover' or 'contain'")
         if iu.get("containAlign") is not None and iu.get("containAlign") != "":
@@ -540,6 +569,14 @@ def validate_template(
             if not isinstance(ai, dict):
                 errors.append(f"{loc}: imageUpload.aiProcessing must be an object")
             else:
+                # Strict optional primitive type checks matching Pixozy assertArtworkSchema
+                for bool_key in ("enabled", "allowRegenerate"):
+                    if bool_key in ai and ai[bool_key] is not None and not isinstance(ai[bool_key], bool):
+                        errors.append(f"{loc}: aiProcessing.{bool_key} must be a boolean (got {ai[bool_key]!r})")
+                for str_key in ("prompt", "baseImage", "referenceImage"):
+                    if str_key in ai and ai[str_key] is not None and not isinstance(ai[str_key], str):
+                        errors.append(f"{loc}: aiProcessing.{str_key} must be a string (got {ai[str_key]!r})")
+
                 mode = ai.get("mode")
                 if mode is not None and mode != "text-to-image":
                     errors.append(f"{loc}: aiProcessing.mode must be omitted or 'text-to-image' (got {mode!r})")
@@ -567,7 +604,7 @@ def validate_template(
                         if target is None or ref_layer_id == str(lid):
                             errors.append(f"{loc}: aiProcessing.referenceLayerId '{ref_layer_id}' must reference another layer on the same template")
                         else:
-                            t_inv = (target.get("property") or {}).get("individuation_image") or {}
+                            t_inv = _as_dict(_as_dict(target.get("property")).get("individuation_image"))
                             if target.get("type") != "image" or t_inv.get("option") not in (1, 2):
                                 errors.append(
                                     f"{loc}: aiProcessing.referenceLayerId '{ref_layer_id}' must target an independent clipart (option: 1) or clipartGroup (option: 2) image layer"
@@ -611,9 +648,9 @@ def validate_template(
                                 if target is None:
                                     errors.append(f"{loc}: aiProcessing.promptInputs[{pi}].layerId '{ref_lid}' does not match any layer id")
                                 elif kind == "option":
-                                    bo_t = (target.get("property") or {}).get("base_option") or {}
-                                    opts_t = (bo_t.get("category") or {}).get("apidata") or []
-                                    if target.get("type") != "option" or not opts_t:
+                                    bo_t = _as_dict(_as_dict(target.get("property")).get("base_option"))
+                                    opts_t = _as_dict(bo_t.get("category")).get("apidata")
+                                    if target.get("type") != "option" or not isinstance(opts_t, list) or not opts_t:
                                         errors.append(f"{loc}: aiProcessing.promptInputs[{pi}] kind='option' must reference an option layer with non-empty apidata")
                                 else:
                                     if target.get("type") not in ("text", "paragraph"):
@@ -657,7 +694,7 @@ def validate_template(
 
         # f3. Clipart (option: 1) & ClipartGroup (option: 2) + categoryFollow + reposition checks
         if ltype == "image":
-            img_opt = (prop.get("individuation_image") or {}).get("option")
+            img_opt = _as_dict(prop.get("individuation_image")).get("option")
             if "clipart_reposition" in tools and tools["clipart_reposition"] is not None:
                 _validate_clipart_placement(tools["clipart_reposition"], f"{loc} tools.clipart_reposition", errors)
             if "grouped_reposition" in tools and tools["grouped_reposition"] is not None:
@@ -671,17 +708,73 @@ def validate_template(
                         else:
                             _validate_clipart_placement(pl_val, f"{loc} tools.grouped_reposition[{cid_k}]", errors)
 
+            if img_opt == 1:
+                cl = prop.get("clipart")
+                if not isinstance(cl, dict):
+                    errors.append(f"{loc}: individuation_image.option=1 requires property.clipart object")
+                else:
+                    raw_cat = cl.get("category")
+                    if raw_cat is not None and not isinstance(raw_cat, dict):
+                        errors.append(f"{loc}: clipart.category must be an object")
+                    else:
+                        cat_obj = _as_dict(raw_cat)
+                        cat_id = cat_obj.get("valueCategoryId")
+                        if cat_id is not None and not _is_pos_int(cat_id):
+                            errors.append(f"{loc}: clipart.category.valueCategoryId must be a positive integer")
+                        inline_opts: Set[int] = set()
+                        if isinstance(cat_obj.get("apidata"), list):
+                            for item in cat_obj["apidata"]:
+                                if isinstance(item, dict) and _is_pos_int(item.get("id")):
+                                    inline_opts.add(item["id"])
+                        known_opts: Set[int] = set(inline_opts)
+                        if _is_pos_int(cat_id) and clipart_options_by_cat and cat_id in clipart_options_by_cat:
+                            known_opts |= clipart_options_by_cat[cat_id]
+                        val_def = cat_obj.get("valueDefault")
+                        if val_def is not None:
+                            if not _is_pos_int(val_def):
+                                errors.append(f"{loc}: clipart.category.valueDefault must be a positive integer (got {val_def!r})")
+                            elif known_opts and val_def not in known_opts:
+                                errors.append(
+                                    f"{loc}: clipart.category.valueDefault ({val_def}) does not belong to category {cat_id} options"
+                                )
+
             if img_opt == 2:
                 cg = prop.get("clipartGroup")
                 if not isinstance(cg, dict):
                     errors.append(f"{loc}: individuation_image.option=2 requires property.clipartGroup object")
                 else:
-                    grp = cg.get("group") if isinstance(cg.get("group"), dict) else {}
+                    raw_grp = cg.get("group")
+                    if raw_grp is not None and not isinstance(raw_grp, dict):
+                        errors.append(f"{loc}: clipartGroup.group must be an object")
+                        grp = {}
+                    else:
+                        grp = _as_dict(raw_grp)
+
                     root_cat_id = grp.get("valueCategoryId")
                     if not _is_pos_int(root_cat_id):
                         errors.append(f"{loc}: clipartGroup.group.valueCategoryId must be a positive integer")
                     elif clipart_category_ids and root_cat_id not in clipart_category_ids:
                         warnings.append(f"{loc}: clipartGroup root category {root_cat_id} not found in top-level resource/clipart_categories")
+
+                    root_children = (clipart_children_by_parent or {}).get(root_cat_id) if _is_pos_int(root_cat_id) else None
+                    def_grp_id = grp.get("valueDefaultGroup")
+                    if def_grp_id is not None:
+                        if not _is_pos_int(def_grp_id):
+                            errors.append(f"{loc}: clipartGroup.group.valueDefaultGroup must be a positive integer (got {def_grp_id!r})")
+                        elif root_children and def_grp_id not in root_children:
+                            errors.append(
+                                f"{loc}: clipartGroup.group.valueDefaultGroup ({def_grp_id}) is not a child of root category {root_cat_id}"
+                            )
+
+                    def_opt_id = grp.get("valueDefault")
+                    if def_opt_id is not None:
+                        if not _is_pos_int(def_opt_id):
+                            errors.append(f"{loc}: clipartGroup.group.valueDefault must be a positive integer (got {def_opt_id!r})")
+                        elif _is_pos_int(def_grp_id) and clipart_options_by_cat and def_grp_id in clipart_options_by_cat:
+                            if def_opt_id not in clipart_options_by_cat[def_grp_id]:
+                                errors.append(
+                                    f"{loc}: clipartGroup.group.valueDefault ({def_opt_id}) does not belong to default child category {def_grp_id}"
+                                )
 
                     def_by_cat = cg.get("defaultOptionIdsByCategoryId")
                     if def_by_cat is not None:
@@ -691,6 +784,16 @@ def validate_template(
                             for ck, ov in def_by_cat.items():
                                 if not isinstance(ck, str) or not POS_INT_STR_RE.match(ck) or not _is_pos_int(ov):
                                     errors.append(f"{loc}: clipartGroup.defaultOptionIdsByCategoryId entry {ck!r}:{ov!r} requires positive integer IDs")
+                                else:
+                                    ck_int = int(ck)
+                                    if root_children and ck_int not in root_children:
+                                        errors.append(
+                                            f"{loc}: clipartGroup.defaultOptionIdsByCategoryId category {ck_int} is not a child of root category {root_cat_id}"
+                                        )
+                                    elif clipart_options_by_cat and ck_int in clipart_options_by_cat and ov not in clipart_options_by_cat[ck_int]:
+                                        errors.append(
+                                            f"{loc}: clipartGroup.defaultOptionIdsByCategoryId[{ck_int}] option {ov} does not belong to category {ck_int}"
+                                        )
 
                     cf = cg.get("categoryFollow")
                     if cf is not None:
@@ -707,26 +810,30 @@ def validate_template(
                                 if src_layer is None or src_str == str(lid):
                                     errors.append(f"{loc}: clipartGroup.categoryFollow.sourceLayerId '{src_str}' must reference another layer on the same template")
                                 else:
-                                    src_prop = src_layer.get("property") or {}
-                                    src_inv = src_prop.get("individuation_image") or {}
-                                    src_cg = src_prop.get("clipartGroup") or {}
+                                    src_prop = _as_dict(src_layer.get("property"))
+                                    src_inv = _as_dict(src_prop.get("individuation_image"))
+                                    src_cg = src_prop.get("clipartGroup")
                                     if src_layer.get("type") != "image" or src_inv.get("option") != 2 or not isinstance(src_cg, dict) or src_cg.get("categoryFollow") is not None:
                                         errors.append(
                                             f"{loc}: clipartGroup.categoryFollow.sourceLayerId '{src_str}' must reference an independent clipartGroup (option: 2) layer without categoryFollow"
                                         )
                                     else:
-                                        src_root_id = (src_cg.get("group") or {}).get("valueCategoryId")
-                                        src_children = (clipart_children_by_parent or {}).get(src_root_id) if _is_pos_int(src_root_id) else None
-                                        tgt_children = (clipart_children_by_parent or {}).get(root_cat_id) if _is_pos_int(root_cat_id) else None
-                                        for sk, tv in cmap.items():
-                                            if not isinstance(sk, str) or not POS_INT_STR_RE.match(sk) or not _is_pos_int(tv):
-                                                errors.append(f"{loc}: clipartGroup.categoryFollow mapping {sk!r} -> {tv!r} requires positive integer category IDs")
-                                            else:
-                                                sk_int = int(sk)
-                                                if src_children and sk_int not in src_children:
-                                                    errors.append(f"{loc}: clipartGroup.categoryFollow source category {sk_int} is not a child of source root {src_root_id}")
-                                                if tgt_children and tv not in tgt_children:
-                                                    errors.append(f"{loc}: clipartGroup.categoryFollow target category {tv} is not a child of target root {root_cat_id}")
+                                        src_grp = src_cg.get("group")
+                                        if not isinstance(src_grp, dict):
+                                            errors.append(f"{loc}: clipartGroup.categoryFollow source layer '{src_str}' has invalid clipartGroup.group")
+                                        else:
+                                            src_root_id = src_grp.get("valueCategoryId")
+                                            src_children = (clipart_children_by_parent or {}).get(src_root_id) if _is_pos_int(src_root_id) else None
+                                            tgt_children = root_children
+                                            for sk, tv in cmap.items():
+                                                if not isinstance(sk, str) or not POS_INT_STR_RE.match(sk) or not _is_pos_int(tv):
+                                                    errors.append(f"{loc}: clipartGroup.categoryFollow mapping {sk!r} -> {tv!r} requires positive integer category IDs")
+                                                else:
+                                                    sk_int = int(sk)
+                                                    if src_children and sk_int not in src_children:
+                                                        errors.append(f"{loc}: clipartGroup.categoryFollow source category {sk_int} is not a child of source root {src_root_id}")
+                                                    if tgt_children and tv not in tgt_children:
+                                                        errors.append(f"{loc}: clipartGroup.categoryFollow target category {tv} is not a child of target root {root_cat_id}")
 
         # g. Shared layer (anotherLayer) & ai_preview reference checks
         al = prop.get("anotherLayer")
@@ -736,23 +843,36 @@ def validate_template(
                 errors.append(f"{loc}: anotherLayer.layer '{ref_id}' does not match any layer id")
 
         aip = prop.get("ai_preview")
-        if isinstance(aip, dict) and isinstance(aip.get("referenceInputs"), list):
-            for ri, ref in enumerate(aip["referenceInputs"]):
-                ref_id = str(ref.get("layerId", "")) if isinstance(ref, dict) else ""
-                if ref_id not in layer_id_strs:
-                    errors.append(f"{loc}: ai_preview.referenceInputs[{ri}].layerId '{ref_id}' does not match any layer id")
+        if aip is not None and not isinstance(aip, dict):
+            errors.append(f"{loc}: property.ai_preview must be an object")
+        elif isinstance(aip, dict):
+            for bk in ("allowRegenerate", "allowPurchaseWithoutPreview", "requiredOn"):
+                if bk in aip and aip[bk] is not None and not isinstance(aip[bk], bool):
+                    errors.append(f"{loc}: ai_preview.{bk} must be a boolean (got {aip[bk]!r})")
+            if isinstance(aip.get("referenceInputs"), list):
+                for ri, ref in enumerate(aip["referenceInputs"]):
+                    ref_id = str(ref.get("layerId", "")) if isinstance(ref, dict) else ""
+                    if ref_id not in layer_id_strs:
+                        errors.append(f"{loc}: ai_preview.referenceInputs[{ri}].layerId '{ref_id}' does not match any layer id")
 
         # h. Option, additional fees & multi-select quantity checks
         if ltype == "option":
-            bo = prop.get("base_option") or {}
-            apidata = (bo.get("category") or {}).get("apidata") or []
-            valid_ids = {item["id"] for item in apidata if isinstance(item.get("id"), int)}
+            raw_bo = prop.get("base_option")
+            if raw_bo is not None and not isinstance(raw_bo, dict):
+                errors.append(f"{loc}: property.base_option must be an object")
+            bo = _as_dict(raw_bo)
+            bo_cat = _as_dict(bo.get("category"))
+            apidata = bo_cat.get("apidata") if isinstance(bo_cat.get("apidata"), list) else []
+            valid_ids = {item["id"] for item in apidata if isinstance(item, dict) and isinstance(item.get("id"), int) and not isinstance(item.get("id"), bool)}
             if bo.get("priceOn") is True:
-                pval = (bo.get("price") or {}).get("value")
+                pval = _as_dict(bo.get("price")).get("value")
                 if not isinstance(pval, list) or not pval:
                     errors.append(f"{loc}: priceOn=true requires base_option.price.value array")
                 else:
                     for entry in pval:
+                        if not isinstance(entry, dict):
+                            errors.append(f"{loc}: price.value entries must be objects")
+                            continue
                         oid = entry.get("id")
                         price = entry.get("price")
                         if oid not in valid_ids:
@@ -760,14 +880,14 @@ def validate_template(
                         if not is_finite_num(price) or price < 0:
                             errors.append(f"{loc}: invalid fee price {price!r} for option id {oid}")
             if bo.get("multiple") is True:
-                if (bo.get("category") or {}).get("valueDefault") is not None:
+                if bo_cat.get("valueDefault") is not None:
                     warnings.append(f"{loc}: multiple=true should use category.valueDefaultIds (array) instead of valueDefault")
                 mn, mx = bo.get("minSelections"), bo.get("maxSelections")
                 if is_finite_num(mn) and is_finite_num(mx) and mn > mx:
                     errors.append(f"{loc}: minSelections ({mn}) > maxSelections ({mx})")
             qty = bo.get("quantity")
             if isinstance(qty, dict):
-                qids = qty.get("optionIds") or []
+                qids = qty.get("optionIds") if isinstance(qty.get("optionIds"), list) else []
                 for qid in qids:
                     if qid not in valid_ids:
                         errors.append(f"{loc}: quantity.optionIds references unknown option id {qid}")
@@ -777,7 +897,10 @@ def validate_template(
 
         # i. Calendar checks
         if ltype == "calendar":
-            cal = prop.get("calendar") or {}
+            raw_cal = prop.get("calendar")
+            if raw_cal is not None and not isinstance(raw_cal, dict):
+                errors.append(f"{loc}: property.calendar must be an object")
+            cal = _as_dict(raw_cal)
             icon = cal.get("highlightIcon")
             if icon is not None and icon not in VALID_HIGHLIGHT_ICONS:
                 errors.append(f"{loc}: invalid calendar.highlightIcon '{icon}'")
@@ -794,10 +917,13 @@ def validate_template(
         # j. Condition references
         cond = prop.get("condition")
         if isinstance(cond, dict):
-            cond_opts = (cond.get("layers") or {}).get("options") or []
+            cond_layers = _as_dict(cond.get("layers"))
+            cond_opts = cond_layers.get("options") if isinstance(cond_layers.get("options"), list) else []
             for c in cond_opts:
+                if not isinstance(c, dict):
+                    continue
                 watch = c.get("watch_option")
-                desired = c.get("desired_value") or []
+                desired = c.get("desired_value") if isinstance(c.get("desired_value"), list) else []
                 if watch not in layer_ids:
                     errors.append(f"{loc}: condition watch_option {watch} does not match any layer id")
                 elif watch in option_items_by_layer:
@@ -944,7 +1070,7 @@ def validate_zip(zip_path: Path) -> Tuple[List[str], List[str], Dict[str, Any]]:
         all_production: List[str] = []
         total_layers = 0
 
-        clipart_children_by_parent, clipart_category_ids = collect_clipart_category_tree(data)
+        clipart_children_by_parent, clipart_category_ids, clipart_options_by_cat = collect_clipart_category_tree(data)
 
         for t_idx, tpl in enumerate(templates):
             prev_only, prod_only, lcount = validate_template(
@@ -955,6 +1081,7 @@ def validate_zip(zip_path: Path) -> Tuple[List[str], List[str], Dict[str, Any]]:
                 warnings,
                 clipart_children_by_parent=clipart_children_by_parent,
                 clipart_category_ids=clipart_category_ids,
+                clipart_options_by_cat=clipart_options_by_cat,
             )
             all_preview_only.extend(prev_only)
             all_production.extend(prod_only)

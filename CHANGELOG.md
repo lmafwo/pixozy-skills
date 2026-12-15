@@ -2,6 +2,15 @@
 
 All notable changes to `pixozy-skills` will be documented in this file.
 
+## [1.2.1] - 2026-12-15
+
+### Fixed
+- **Strict AI config primitive checks (P1)**: `scripts/validate_pixozy_zip.py` now validates `aiProcessing.enabled` and `aiProcessing.allowRegenerate` as strict booleans (rejecting strings like `"false"`), validates `prompt`/`baseImage`/`referenceImage` as strings, and checks `ai_preview` boolean fields to match Pixozy's `assertArtworkSchema`.
+- **PNG `tRNS` & indexed palette transparency + premultiplied resize (P1)**: Upgraded `scripts/prepare_clipart_part.py`'s zero-dependency PNG decoder to handle `tRNS` transparency for RGB (`color_type=2`), Grayscale (`color_type=0`), and Indexed Palette (`color_type=3`, `PLTE` + `tRNS`, 1/2/4/8-bit), and switched `_SimpleRGBA.resize()` to premultiplied-alpha bilinear interpolation to prevent dark edge halos on transparent cutouts.
+- **Cross-category clipart default validation (P2)**: `scripts/validate_pixozy_zip.py` now checks category ownership for `clipart.category.valueDefault`, `clipartGroup.group.valueDefaultGroup`, `clipartGroup.group.valueDefault`, and `clipartGroup.defaultOptionIdsByCategoryId`.
+- **Defensive type guards against malformed configs (P2)**: Guarded `clipartGroup.group` (both target and `categoryFollow` source layers) and nested option/calendar/condition/layer dicts so non-object JSON values emit clean `[ERROR]` reports instead of raising `AttributeError`.
+- **Regressions**: Added 4 regression tests in `tests/test_skill.py` covering all findings above.
+
 ## [1.2.0] - 2026-12-15
 
 ### Added

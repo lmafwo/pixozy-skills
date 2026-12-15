@@ -369,6 +369,143 @@ class TestPixozySkillScripts(unittest.TestCase):
             self.assertEqual(comp.getpixel((200, 110))[:3], (220, 40, 40))
             self.assertEqual(comp.getpixel((10, 10))[:3], (20, 80, 160))
 
+    def test_catches_ai_processing_non_boolean_and_non_string_fields(self):
+        """Regression for P1: allowRegenerate='false' etc. must be rejected to match Pixozy engine."""
+        with tempfile.TemporaryDirectory() as tmp:
+            stage = Path(tmp) / "stage"
+            out_zip = Path(tmp) / "bad_ai_types.zip"
+            data = build_stage_from_example(stage, "modular-character-clipart-ai-info.json")
+            for l in data["templates"][0]["layers"]:
+                if l["id"] == 501:
+                    l["property"]["imageUpload"]["aiProcessing"]["allowRegenerate"] = "false"
+                    l["property"]["imageUpload"]["aiProcessing"]["enabled"] = "true"
+            (stage / "uploads/custom/export/info.txt").write_text(json.dumps(data), encoding="utf-8")
+            pack_zip(stage, out_zip)
+            errors, _, _ = validate_zip(out_zip)
+            self.assertTrue(any("aiProcessing.allowRegenerate must be a boolean" in e for e in errors), errors)
+            self.assertTrue(any("aiProcessing.enabled must be a boolean" in e for e in errors), errors)
+
+    def test_catches_cross_category_clipart_defaults(self):
+        """Regression for P2: clipart/clipartGroup defaults from another category must be rejected."""
+        with tempfile.TemporaryDirectory() as tmp:
+            stage = Path(tmp) / "stage"
+            out_zip = Path(tmp) / "bad_defaults.zip"
+            data = build_stage_from_example(stage, "modular-character-clipart-ai-info.json")
+            for l in data["templates"][0]["layers"]:
+                if l["id"] == 302:  # single clipart (cat 201 has 2011, 2012)
+                    l["property"]["clipart"]["category"]["valueDefault"] = 1011
+                if l["id"] == 301:  # clipartGroup root 100 (children 101 -> 1011/1012, 102 -> 1021)
+                    l["property"]["clipartGroup"]["group"]["valueDefault"] = 1021  # belongs to 102, not 101!
+                    l["property"]["clipartGroup"]["defaultOptionIdsByCategoryId"]["101"] = 1021
+                if l["id"] == 303:  # clipartGroup root 300 (children 301, 302)
+                    l["property"]["clipartGroup"]["group"]["valueDefaultGroup"] = 101  # child of 100, not 300!
+            (stage / "uploads/custom/export/info.txt").write_text(json.dumps(data), encoding="utf-8")
+            pack_zip(stage, out_zip)
+            errors, _, _ = validate_zip(out_zip)
+            self.assertTrue(any("clipart.category.valueDefault (1011)" in e for e in errors), errors)
+            self.assertTrue(any("clipartGroup.group.valueDefault (1021)" in e for e in errors), errors)
+            self.assertTrue(any("defaultOptionIdsByCategoryId[101] option 1021" in e for e in errors), errors)
+            self.assertTrue(any("clipartGroup.group.valueDefaultGroup (101)" in e for e in errors), errors)
+
+    def test_malformed_clipart_group_does_not_crash_validator(self):
+        """Regression for P2: non-dict clipartGroup.group must report clean errors, never AttributeError."""
+        with tempfile.TemporaryDirectory() as tmp:
+            stage = Path(tmp) / "stage"
+            out_zip = Path(tmp) / "malformed_cg.zip"
+            data = build_stage_from_example(stage, "modular-character-clipart-ai-info.json")
+            for l in data["templates"][0]["layers"]:
+                if l["id"] == 301:
+                    l["property"]["clipartGroup"]["group"] = "not-an-object"
+                if l["id"] == 303:
+                    l["property"]["clipartGroup"]["group"] = [1, 2, 3]
+            (stage / "uploads/custom/export/info.txt").write_text(json.dumps(data), encoding="utf-8")
+            pack_zip(stage, out_zip)
+            errors, _, _ = validate_zip(out_zip)
+            self.assertTrue(any("clipartGroup.group must be an object" in e for e in errors), errors)
+            self.assertTrue(any("source layer '301' has invalid clipartGroup.group" in e for e in errors), errors)
+
+    def test_prepare_clipart_part_preserves_trns_transparency_and_premultiplied_resize(self):
+        """Regression for P1: tRNS transparency (RGB/Gray/Indexed) preserved + premultiplied resize avoids dark halos."""
+        import zlib
+        from prepare_clipart_part import _SimpleRGBA, _read_png_rgba, align_part_to_canvas
+
+        def png_chunk(ctype: bytes, cdata: bytes) -> bytes:
+            return struct.pack(">I", len(cdata)) + ctype + cdata + struct.pack(">I", zlib.crc32(ctype + cdata) & 0xFFFFFFFF)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            # 1. Color type 2 (RGB) with tRNS key = (0, 255, 0) green chroma transparent
+            w, h = 20, 20
+            rows_rgb = bytearray()
+            for y in range(h):
+                rows_rgb.append(0)
+                for x in range(w):
+                    if 6 <= x < 14 and 6 <= y < 14:
+                        rows_rgb.extend((255, 40, 40))  # opaque red square
+                    else:
+                        rows_rgb.extend((0, 255, 0))  # transparent key
+            rgb_trns_png = (
+                b"\x89PNG\r\n\x1a\n"
+                + png_chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
+                + png_chunk(b"tRNS", struct.pack(">HHH", 0, 255, 0))
+                + png_chunk(b"IDAT", zlib.compress(bytes(rows_rgb)))
+                + png_chunk(b"IEND", b"")
+            )
+            p_rgb = t / "rgb_trns.png"
+            p_rgb.write_bytes(rgb_trns_png)
+            decoded_rgb = _read_png_rgba(p_rgb)
+            self.assertEqual(decoded_rgb.getpixel((0, 0))[3], 0)
+            self.assertEqual(decoded_rgb.getpixel((10, 10)), (255, 40, 40, 255))
+            self.assertEqual(decoded_rgb.getbbox(), (6, 6, 14, 14))
+
+            # 2. Color type 3 (Indexed palette + tRNS alpha)
+            rows_idx = bytearray()
+            for y in range(h):
+                rows_idx.append(0)
+                for x in range(w):
+                    rows_idx.append(1 if (4 <= x < 16 and 8 <= y < 12) else 0)
+            plte = bytes([0, 0, 0, 30, 140, 255])  # idx 0=transparent, idx 1=opaque blue
+            idx_png = (
+                b"\x89PNG\r\n\x1a\n"
+                + png_chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 3, 0, 0, 0))
+                + png_chunk(b"PLTE", plte)
+                + png_chunk(b"tRNS", bytes([0, 255]))
+                + png_chunk(b"IDAT", zlib.compress(bytes(rows_idx)))
+                + png_chunk(b"IEND", b"")
+            )
+            p_idx = t / "indexed_trns.png"
+            p_idx.write_bytes(idx_png)
+            decoded_idx = _read_png_rgba(p_idx)
+            self.assertEqual(decoded_idx.getpixel((0, 0))[3], 0)
+            self.assertEqual(decoded_idx.getpixel((10, 10)), (30, 140, 255, 255))
+            self.assertEqual(decoded_idx.getbbox(), (4, 8, 16, 12))
+
+            # Align indexed tRNS PNG and confirm transparency is kept
+            out_aligned = t / "aligned_idx.png"
+            align_part_to_canvas(p_idx, out_aligned, (100, 100), (20, 20, 60, 20), align="center")
+            al = _read_png_rgba(out_aligned)
+            self.assertEqual(al.getpixel((0, 0))[3], 0)
+            self.assertEqual(al.getpixel((50, 30)), (30, 140, 255, 255))
+
+            # 3. Premultiplied-alpha resize: pure red next to transparent black must NOT darken into maroon!
+            img = _SimpleRGBA.new(4, 4, (0, 0, 0, 0))
+            for y in range(1, 3):
+                for x in range(1, 3):
+                    i = (y * 4 + x) * 4
+                    img.pixels[i : i + 4] = bytes((255, 0, 0, 255))
+            resized = img.resize(9, 9)
+            semi_pixels = []
+            for y in range(9):
+                for x in range(9):
+                    r, g, b, a = resized.getpixel((x, y))
+                    if 0 < a < 255:
+                        semi_pixels.append((r, g, b, a))
+            self.assertGreater(len(semi_pixels), 0)
+            for r, g, b, a in semi_pixels:
+                self.assertEqual(r, 255, f"Dark fringe detected on semi-transparent pixel {(r, g, b, a)}")
+                self.assertEqual(g, 0)
+                self.assertEqual(b, 0)
+
 
 if __name__ == "__main__":
     unittest.main()

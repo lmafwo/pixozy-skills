@@ -89,6 +89,7 @@ class _SimpleRGBA:
         return _SimpleRGBA(nw, nh, out)
 
     def resize(self, new_w: int, new_h: int) -> "_SimpleRGBA":
+        """Premultiplied-alpha bilinear resize (prevents dark halos on transparent edges)."""
         if new_w == self.width and new_h == self.height:
             return _SimpleRGBA(self.width, self.height, bytearray(self.pixels))
         out = bytearray(new_w * new_h * 4)
@@ -116,14 +117,19 @@ class _SimpleRGBA:
                 w10 = wx * (1.0 - wy)
                 w01 = (1.0 - wx) * wy
                 w11 = wx * wy
-                for c in range(4):
-                    v = (
-                        src[i00 + c] * w00
-                        + src[i10 + c] * w10
-                        + src[i01 + c] * w01
-                        + src[i11 + c] * w11
-                    )
-                    out[o + c] = max(0, min(255, int(round(v))))
+
+                a00 = src[i00 + 3] * w00
+                a10 = src[i10 + 3] * w10
+                a01 = src[i01 + 3] * w01
+                a11 = src[i11 + 3] * w11
+                sum_a = a00 + a10 + a01 + a11
+                if sum_a <= 1e-6:
+                    out[o : o + 4] = b"\x00\x00\x00\x00"
+                    continue
+                for c in range(3):
+                    pre = src[i00 + c] * a00 + src[i10 + c] * a10 + src[i01 + c] * a01 + src[i11 + c] * a11
+                    out[o + c] = max(0, min(255, int(round(pre / sum_a))))
+                out[o + 3] = max(0, min(255, int(round(sum_a))))
         return _SimpleRGBA(new_w, new_h, out)
 
     def alpha_composite(self, overlay: "_SimpleRGBA", dest: Tuple[int, int] = (0, 0)) -> None:
@@ -178,23 +184,54 @@ def _read_png_rgba(path: Path) -> _SimpleRGBA:
     pos = 8
     width = height = bit_depth = color_type = interlace = 0
     idat = bytearray()
+    plte: bytes = b""
+    trns: bytes = b""
     while pos + 8 <= len(raw):
         length, ctype = struct.unpack(">I4s", raw[pos : pos + 8])
         cdata = raw[pos + 8 : pos + 8 + length]
         pos += 12 + length
         if ctype == b"IHDR":
             width, height, bit_depth, color_type, _comp, _filt, interlace = struct.unpack(">IIBBBBB", cdata)
+        elif ctype == b"PLTE":
+            plte = cdata
+        elif ctype == b"tRNS":
+            trns = cdata
         elif ctype == b"IDAT":
             idat.extend(cdata)
         elif ctype == b"IEND":
             break
-    if bit_depth != 8 or interlace != 0 or color_type not in (0, 2, 4, 6):
+
+    supported_indexed = color_type == 3 and bit_depth in (1, 2, 4, 8)
+    supported_direct = color_type in (0, 2, 4, 6) and bit_depth == 8
+    if interlace != 0 or not (supported_indexed or supported_direct):
         raise ValueError(
             f"PNG format (bit_depth={bit_depth}, color_type={color_type}, interlace={interlace}) "
             f"requires Pillow (`pip install pillow`): {path}"
         )
-    bpp = {0: 1, 2: 3, 4: 2, 6: 4}[color_type]
-    stride = width * bpp
+
+    palette_rgba: List[Tuple[int, int, int, int]] = []
+    gray_trns: Optional[int] = None
+    rgb_trns: Optional[Tuple[int, int, int]] = None
+    if color_type == 3:
+        if not plte or len(plte) % 3 != 0:
+            raise ValueError(f"Indexed PNG missing valid PLTE chunk: {path}")
+        n_entries = len(plte) // 3
+        for idx in range(n_entries):
+            alpha = trns[idx] if idx < len(trns) else 255
+            palette_rgba.append((plte[idx * 3], plte[idx * 3 + 1], plte[idx * 3 + 2], alpha))
+    elif color_type == 0 and len(trns) >= 2:
+        gray_trns = struct.unpack(">H", trns[:2])[0] & 0xFF
+    elif color_type == 2 and len(trns) >= 6:
+        r_k, g_k, b_k = struct.unpack(">HHH", trns[:6])
+        rgb_trns = (r_k & 0xFF, g_k & 0xFF, b_k & 0xFF)
+
+    if color_type == 3:
+        bpp = 1
+        stride = (width * bit_depth + 7) // 8
+    else:
+        bpp = {0: 1, 2: 3, 4: 2, 6: 4}[color_type]
+        stride = width * bpp
+
     decompressed = zlib.decompress(bytes(idat))
     prev = bytearray(stride)
     out = bytearray(width * height * 4)
@@ -230,22 +267,36 @@ def _read_png_rgba(path: Path) -> _SimpleRGBA:
             for x in range(width):
                 si = x * 3
                 di = dst_off + x * 4
-                out[di] = row[si]
-                out[di + 1] = row[si + 1]
-                out[di + 2] = row[si + 2]
-                out[di + 3] = 255
+                r, g, b = row[si], row[si + 1], row[si + 2]
+                out[di] = r
+                out[di + 1] = g
+                out[di + 2] = b
+                out[di + 3] = 0 if rgb_trns is not None and (r, g, b) == rgb_trns else 255
         elif color_type == 4:
             for x in range(width):
                 g, a = row[x * 2], row[x * 2 + 1]
                 di = dst_off + x * 4
                 out[di] = out[di + 1] = out[di + 2] = g
                 out[di + 3] = a
-        else:  # grayscale
+        elif color_type == 0:
             for x in range(width):
                 g = row[x]
                 di = dst_off + x * 4
                 out[di] = out[di + 1] = out[di + 2] = g
-                out[di + 3] = 255
+                out[di + 3] = 0 if gray_trns is not None and g == gray_trns else 255
+        else:  # color_type == 3 (indexed palette with optional tRNS)
+            mask = (1 << bit_depth) - 1
+            ppb = 8 // bit_depth
+            for x in range(width):
+                byte_val = row[x // ppb]
+                shift = 8 - bit_depth * ((x % ppb) + 1)
+                idx = (byte_val >> shift) & mask
+                rgba = palette_rgba[idx] if idx < len(palette_rgba) else (0, 0, 0, 0)
+                di = dst_off + x * 4
+                out[di] = rgba[0]
+                out[di + 1] = rgba[1]
+                out[di + 2] = rgba[2]
+                out[di + 3] = rgba[3]
     return _SimpleRGBA(width, height, out)
 
 
