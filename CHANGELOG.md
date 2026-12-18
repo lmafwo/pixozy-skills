@@ -2,6 +2,20 @@
 
 All notable changes to `pixozy-skills` will be documented in this file.
 
+## [1.3.0] - 2026-12-18
+
+### Added
+- **Admin Export (`artwork.json`) Support**: `scripts/validate_pixozy_zip.py` and `scripts/diagnose_and_fix_pixozy_zip.py` now automatically recognize and validate Pixozy Admin export ZIPs (`type: "pixozy_artwork_template_export"`, with `artwork` + `pixozy.schema` + `img_pool` bounds checks) alongside `uploads/custom/export/info.txt` and standalone canonical schemas.
+- **Hidden Control Mismatch, Form Sanity, Font & Production Consistency Audits**:
+  - Detects hidden-control slot mismatches (e.g. `option` layer with `multiple_control.type: "image"` / `hiddenControls: ["image"]` causing redundant `Template` options to leak onto the buyer form).
+  - Detects redundant visible single-option `option` layers (e.g. `Template: Custom` with no fee/toggle) and hidden required option layers missing a default value.
+  - Flags third-party external font URLs (expiry/CORS risk), insecure `http://` fonts, and supports `--check-remote-fonts` HTTP `HEAD` reachability checks.
+  - Flags customizable buyer-facing layers accidentally excluded from production (`previewShow: true, renderToCanvas: false`).
+- **Smart Diagnostics, Buyer View Simulator & Non-Destructive Auto-Fix (`scripts/diagnose_and_fix_pixozy_zip.py`)**:
+  - Simulates the exact storefront buyer form (always-visible fields, grouped conditional fields, hidden internal layers, and fields leaked by slot mismatches).
+  - `--fix --out <fixed.zip>` preserves the original ZIP untouched, fixes hidden-control & controlGroup slot mismatches across both `artwork` and `pixozy.schema` while retaining `defaultOptionId`, conditions, and production settings, and re-validates the fixed archive.
+- **Version Metadata & Update Reminder**: Added `skills/pixozy-pod-model-builder/VERSION` (`1.3.0`), `--version`, and `--check-update` (queries GitHub raw `VERSION` with graceful offline fallback) plus `references/07-diagnostics-autofix-and-export.md`.
+
 ## [1.2.1] - 2026-12-15
 
 ### Fixed

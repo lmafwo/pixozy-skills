@@ -1,0 +1,460 @@
+#!/usr/bin/env python3
+"""Pixozy Model ZIP Smart Diagnostics, Buyer-View Simulator, Auto-Fix & Update Checker.
+
+Zero external dependencies (Python 3 stdlib only).
+Supports BOTH Pixozy Admin exports (`artwork.json` / `pixozy_artwork_template_export`)
+and Shoppaas / AI-generated ZIPs (`uploads/custom/export/info.txt`).
+
+Examples:
+    # Diagnose a ZIP and simulate what buyers see on storefront
+    python3 diagnose_and_fix_pixozy_zip.py model.zip
+
+    # Non-destructively repair hidden-control mismatches and emit a clean import-ready ZIP
+    python3 diagnose_and_fix_pixozy_zip.py model.zip --fix --out model-fixed.zip
+
+    # Also hide redundant visible single-option layers (that have a valid defaultOptionId)
+    python3 diagnose_and_fix_pixozy_zip.py model.zip --fix --hide-single-option --out model-fixed.zip
+
+    # Check if a newer version of pixozy-skills is available on GitHub
+    python3 diagnose_and_fix_pixozy_zip.py --check-update
+"""
+
+from __future__ import annotations
+
+import argparse
+import copy
+import json
+import sys
+import urllib.request
+import zipfile
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from validate_pixozy_zip import (
+    PRIMARY_SLOT_BY_LAYER_TYPE,
+    SKILL_REPO_URL,
+    VALID_CONTROL_SLOTS_BY_LAYER_TYPE,
+    _as_dict,
+    _extract_layer_hidden_control_info,
+    _is_pos_int,
+    is_finite_num,
+    read_skill_version,
+    unwrap_pixozy_manifest,
+    validate_zip,
+)
+
+REMOTE_VERSION_URL = (
+    "https://raw.githubusercontent.com/lmafwo/pixozy-skills/main/"
+    "skills/pixozy-pod-model-builder/VERSION"
+)
+
+
+def _parse_semver(v: str) -> Tuple[int, ...]:
+    nums: List[int] = []
+    for part in v.strip().lstrip("v").split("."):
+        try:
+            nums.append(int(part))
+        except ValueError:
+            nums.append(0)
+    return tuple(nums)
+
+
+def check_for_skill_update(timeout: float = 3.0) -> Dict[str, Any]:
+    local_ver = read_skill_version()
+    result: Dict[str, Any] = {
+        "local_version": local_ver,
+        "remote_version": None,
+        "update_available": False,
+        "repo_url": SKILL_REPO_URL,
+        "error": None,
+    }
+    try:
+        req = urllib.request.Request(
+            REMOTE_VERSION_URL,
+            headers={"User-Agent": f"PixozySkills/{local_ver}"},
+        )
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            remote_ver = resp.read().decode("utf-8").strip()
+            result["remote_version"] = remote_ver
+            if remote_ver and _parse_semver(remote_ver) > _parse_semver(local_ver):
+                result["update_available"] = True
+    except Exception as e:
+        result["error"] = str(e)
+    return result
+
+
+def _fix_slot_list(slots: List[Any], expected_slot: str, allowed_slots: set[str]) -> Tuple[List[Any], bool]:
+    changed = False
+    new_slots: List[Any] = []
+    for s in slots:
+        if isinstance(s, str) and s not in allowed_slots:
+            if expected_slot not in new_slots:
+                new_slots.append(expected_slot)
+            changed = True
+        else:
+            if s not in new_slots:
+                new_slots.append(s)
+    return new_slots, changed
+
+
+def _fix_control_groups(cgs: List[Any], expected_slot: str, allowed_slots: set[str]) -> Tuple[List[Any], bool]:
+    changed = False
+    new_cgs: List[Any] = []
+    seen_slots: set[str] = set()
+    for cg in cgs:
+        if isinstance(cg, dict) and isinstance(cg.get("slot"), str) and cg["slot"] not in allowed_slots:
+            fixed_cg = dict(cg)
+            fixed_cg["slot"] = expected_slot
+            changed = True
+            if expected_slot not in seen_slots:
+                new_cgs.append(fixed_cg)
+                seen_slots.add(expected_slot)
+        else:
+            slot_key = cg.get("slot") if isinstance(cg, dict) else None
+            if isinstance(slot_key, str):
+                if slot_key in seen_slots:
+                    changed = True
+                    continue
+                seen_slots.add(slot_key)
+            new_cgs.append(cg)
+    return new_cgs, changed
+
+
+def apply_autofixes_to_doc(
+    raw_doc: Dict[str, Any],
+    hide_single_option: bool = False,
+) -> Tuple[Dict[str, Any], List[str]]:
+    """Apply safe, non-destructive auto-fixes to a parsed manifest dict.
+
+    Preserves defaultOptionId, all conditions, and all production settings.
+    Returns (fixed_doc, list_of_fix_descriptions).
+    """
+    doc = copy.deepcopy(raw_doc)
+    fmt, artwork, canonical_schema = unwrap_pixozy_manifest(doc)
+    fixes: List[str] = []
+
+    schema_layers_by_id: Dict[str, Dict[str, Any]] = {}
+    if isinstance(canonical_schema, dict) and isinstance(canonical_schema.get("layers"), list):
+        for sl in canonical_schema["layers"]:
+            if isinstance(sl, dict) and sl.get("id") is not None:
+                schema_layers_by_id[str(sl["id"])] = sl
+
+    if fmt == "canonical_pixozy_schema" and isinstance(canonical_schema, dict):
+        for sl in canonical_schema.get("layers") or []:
+            if not isinstance(sl, dict):
+                continue
+            ltype = str(sl.get("type") or "")
+            expected = PRIMARY_SLOT_BY_LAYER_TYPE.get(ltype)
+            allowed = VALID_CONTROL_SLOTS_BY_LAYER_TYPE.get(ltype)
+            if not expected or not allowed:
+                continue
+            if isinstance(sl.get("hiddenControls"), list):
+                new_hc, ch = _fix_slot_list(sl["hiddenControls"], expected, allowed)
+                if ch:
+                    sl["hiddenControls"] = new_hc
+                    fixes.append(f"Layer {sl.get('id')} ({sl.get('label', '')}): fixed hiddenControls -> {new_hc}")
+            if isinstance(sl.get("controlGroups"), list):
+                new_cg, ch = _fix_control_groups(sl["controlGroups"], expected, allowed)
+                if ch:
+                    sl["controlGroups"] = new_cg
+                    fixes.append(f"Layer {sl.get('id')} ({sl.get('label', '')}): fixed controlGroups slot -> '{expected}'")
+        return doc, fixes
+
+    if not isinstance(artwork, dict) or not isinstance(artwork.get("templates"), list):
+        return doc, fixes
+
+    for t_idx, tpl in enumerate(artwork["templates"]):
+        if not isinstance(tpl, dict) or not isinstance(tpl.get("layers"), list):
+            continue
+        for layer in tpl["layers"]:
+            if not isinstance(layer, dict):
+                continue
+            lid = str(layer.get("id", ""))
+            ltype = str(layer.get("type") or "")
+            title = str(layer.get("title") or f"Layer {lid}")
+            expected = PRIMARY_SLOT_BY_LAYER_TYPE.get(ltype)
+            allowed = VALID_CONTROL_SLOTS_BY_LAYER_TYPE.get(ltype)
+            if not expected or not allowed:
+                continue
+
+            sl = schema_layers_by_id.get(lid) if t_idx == 0 else None
+            eff_hidden, mm_hidden, mm_groups = _extract_layer_hidden_control_info(layer, sl)
+            layer_fixed_reasons: List[str] = []
+
+            # Fix 1: Hidden control / controlGroup slot mismatch (e.g. option layer hiding 'image' -> 'option')
+            if mm_hidden or mm_groups:
+                mc = layer.get("multiple_control")
+                if isinstance(mc, list):
+                    for item in mc:
+                        if isinstance(item, dict) and isinstance(item.get("type"), str) and item["type"] not in allowed:
+                            old_t = item["type"]
+                            item["type"] = expected
+                            layer_fixed_reasons.append(f"multiple_control.type '{old_t}' -> '{expected}'")
+
+                prop = _as_dict(layer.get("property"))
+                pixozy_meta = prop.get("pixozy")
+                if isinstance(pixozy_meta, dict):
+                    if isinstance(pixozy_meta.get("hiddenControls"), list):
+                        new_hc, ch = _fix_slot_list(pixozy_meta["hiddenControls"], expected, allowed)
+                        if ch:
+                            pixozy_meta["hiddenControls"] = new_hc
+                            layer_fixed_reasons.append(f"property.pixozy.hiddenControls -> {new_hc}")
+                    elif mm_hidden:
+                        pixozy_meta["hiddenControls"] = [expected]
+                        layer_fixed_reasons.append(f"property.pixozy.hiddenControls -> ['{expected}']")
+                    if isinstance(pixozy_meta.get("controlGroups"), list):
+                        new_cg, ch = _fix_control_groups(pixozy_meta["controlGroups"], expected, allowed)
+                        if ch:
+                            pixozy_meta["controlGroups"] = new_cg
+                            layer_fixed_reasons.append(f"property.pixozy.controlGroups slot -> '{expected}'")
+
+                if isinstance(sl, dict):
+                    if isinstance(sl.get("hiddenControls"), list):
+                        new_hc, ch = _fix_slot_list(sl["hiddenControls"], expected, allowed)
+                        if ch:
+                            sl["hiddenControls"] = new_hc
+                            layer_fixed_reasons.append(f"pixozy.schema.hiddenControls -> {new_hc}")
+                    elif mm_hidden:
+                        sl["hiddenControls"] = [expected]
+                        layer_fixed_reasons.append(f"pixozy.schema.hiddenControls -> ['{expected}']")
+                    if isinstance(sl.get("controlGroups"), list):
+                        new_cg, ch = _fix_control_groups(sl["controlGroups"], expected, allowed)
+                        if ch:
+                            sl["controlGroups"] = new_cg
+                            layer_fixed_reasons.append(f"pixozy.schema.controlGroups slot -> '{expected}'")
+
+                if layer_fixed_reasons:
+                    fixes.append(
+                        f"Layer {lid} ({title}): 修正隐藏控件类型错配 ({'; '.join(layer_fixed_reasons)})，"
+                        f"已保留默认选项值与全部条件/生产配置"
+                    )
+
+            # Fix 2 (opt-in --hide-single-option): Hide redundant visible single-option layer with valid default
+            elif hide_single_option and ltype == "option" and "option" not in eff_hidden:
+                prop = _as_dict(layer.get("property"))
+                bo = _as_dict(prop.get("base_option"))
+                bo_cat = _as_dict(bo.get("category"))
+                apidata = bo_cat.get("apidata") if isinstance(bo_cat.get("apidata"), list) else []
+                def_id = bo_cat.get("valueDefault")
+                has_fee = bo.get("priceOn") is True and any(
+                    is_finite_num(p.get("price")) and p.get("price") > 0
+                    for p in (_as_dict(bo.get("price")).get("value") or [])
+                    if isinstance(p, dict)
+                )
+                has_toggle = bo.get("toggle") is not None
+                if len(apidata) == 1 and _is_pos_int(def_id) and not has_fee and not has_toggle:
+                    mc = layer.get("multiple_control")
+                    if not isinstance(mc, list):
+                        mc = []
+                        layer["multiple_control"] = mc
+                    if not any(isinstance(x, dict) and x.get("type") == "option" and x.get("visible") is False for x in mc):
+                        mc.append({"group_id": int(f"900{lid}") if lid.isdigit() else 900001, "type": "option", "visible": False})
+                    pixozy_meta = prop.get("pixozy")
+                    if isinstance(pixozy_meta, dict):
+                        hc = list(pixozy_meta.get("hiddenControls") or [])
+                        if "option" not in hc:
+                            hc.append("option")
+                        pixozy_meta["hiddenControls"] = hc
+                    if isinstance(sl, dict):
+                        hc = list(sl.get("hiddenControls") or [])
+                        if "option" not in hc:
+                            hc.append("option")
+                        sl["hiddenControls"] = hc
+                    only_name = apidata[0].get("name") if isinstance(apidata[0], dict) else ""
+                    fixes.append(
+                        f"Layer {lid} ({title}): 隐藏多余单选项 ({only_name!r})，保留默认选项 valueDefault={def_id}"
+                    )
+
+    return doc, fixes
+
+
+def fix_pixozy_zip(
+    input_zip: Path,
+    output_zip: Path,
+    hide_single_option: bool = False,
+) -> Tuple[List[str], Path]:
+    """Non-destructively read input_zip, apply safe fixes to manifest, and write output_zip."""
+    if input_zip.resolve() == output_zip.resolve():
+        raise ValueError("Refusing to overwrite original ZIP in place; specify a different --out path")
+
+    with zipfile.ZipFile(input_zip, "r") as zin:
+        infos = zin.infolist()
+        manifest_info: Optional[zipfile.ZipInfo] = None
+        for info in infos:
+            low = info.filename.replace("\\", "/").lstrip("/").lower()
+            if low == "uploads/custom/export/info.txt" or low == "artwork.json":
+                manifest_info = info
+                break
+        if manifest_info is None:
+            for info in infos:
+                low = info.filename.replace("\\", "/").lstrip("/").lower()
+                if low.endswith("/info.txt") or low.endswith(".json"):
+                    manifest_info = info
+                    break
+        if manifest_info is None:
+            raise ValueError("No Pixozy manifest (artwork.json or info.txt) found in ZIP")
+
+        raw_doc = json.loads(zin.read(manifest_info).decode("utf-8-sig"))
+        fixed_doc, fixes = apply_autofixes_to_doc(raw_doc, hide_single_option=hide_single_option)
+
+        output_zip.parent.mkdir(parents=True, exist_ok=True)
+        with zipfile.ZipFile(output_zip, "w", compression=zipfile.ZIP_DEFLATED) as zout:
+            for info in infos:
+                if info.filename == manifest_info.filename:
+                    zout.writestr(info.filename, json.dumps(fixed_doc, ensure_ascii=False, indent=2).encode("utf-8"))
+                else:
+                    zout.writestr(info, zin.read(info.filename))
+
+    return fixes, output_zip
+
+
+def _print_report(
+    zip_path: Path,
+    errors: List[str],
+    warnings: List[str],
+    summary: Dict[str, Any],
+    fixes: Optional[List[str]] = None,
+    fixed_out: Optional[Path] = None,
+    post_errors: Optional[List[str]] = None,
+    post_warnings: Optional[List[str]] = None,
+    post_summary: Optional[Dict[str, Any]] = None,
+) -> None:
+    ver = read_skill_version()
+    print(f"=== Pixozy 模型智能诊断与修复报告 (Skills v{ver}) ===")
+    print(f"文件: {zip_path.name}")
+    print(
+        f"✅ 模型解析成功 | 格式: {summary.get('format')} ({summary.get('manifest')}) | "
+        f"画布: {summary.get('canvas')}"
+    )
+    print(
+        f"✅ 识别 {summary.get('template_count', 0)} 个模板、{summary.get('layer_count', 0)} 个图层 "
+        f"(预览专用: {len(summary.get('preview_only_layers', []))}, 生产输出: {len(summary.get('production_layers', []))})"
+    )
+
+    if errors or warnings:
+        print("\n发现问题:")
+        for e in errors:
+            print(f"  ❌ {e}")
+        for w in warnings:
+            print(f"  ⚠️  {w}")
+    else:
+        print("\n✅ 未发现错误或告警")
+
+    bf = (post_summary or summary).get("buyer_form")
+    if isinstance(bf, dict):
+        label_prefix = "修复后买家视角模拟" if post_summary else "买家视角模拟"
+        print(f"\n👤 {label_prefix} (前台实际可见定制字段):")
+        always = bf.get("visible_always") or []
+        conds = bf.get("visible_conditional") or []
+        hidden = bf.get("hidden_properly") or []
+        leaked = bf.get("leaked_by_mismatch") or []
+        if leaked:
+            print("  ⚠️  因隐藏控件类型错配而意外暴露的字段:")
+            for f in leaked:
+                print(f"     - [{f['id']}] {f['label']} ({f['type']}, 选项数={f['option_count']}, 错配={f.get('mismatch')})")
+        print(f"  • 常驻显示字段 ({len(always)} 个):")
+        for f in always:
+            req = " *" if f.get("required") else ""
+            extra = f", {f['option_count']} 项" if f.get("option_count") else ""
+            print(f"     - {f['label']}{req} ({f['type']}{extra})")
+        if conds:
+            print(f"  • 条件联动字段 ({len(conds)} 组):")
+            for f in conds:
+                deps = ", ".join(f.get("depends_on") or [])
+                extra = f", {f['option_count']} 项" if f.get("option_count") else ""
+                print(f"     - {f['label']} ({f['type']}{extra}) ← 依赖 [{deps}]")
+        if hidden:
+            print(f"  • 已正确隐藏的内部图层 ({len(hidden)} 个): " + ", ".join(f"{h['label']}({h['type']})" for h in hidden))
+
+    if fixes is not None:
+        print("\n修复结果:")
+        if fixes:
+            for fx in fixes:
+                print(f"  ✅ {fx}")
+            if fixed_out:
+                print(f"  📦 已保留原始 ZIP，并生成修复后的可导入 ZIP: {fixed_out}")
+            if post_errors is not None:
+                status = "PASS" if not post_errors else f"FAIL ({len(post_errors)} error(s))"
+                print(f"  🔍 修复后复检: {status} (剩余 {len(post_errors)} 个错误, {len(post_warnings or [])} 个告警)")
+        else:
+            print("  ℹ️  未发现需要自动修复的结构问题")
+
+    print(f"\n💡 Skills 版本: v{ver} | 定期运行 `--check-update` 或 `git pull` 获取最新规则 ({SKILL_REPO_URL})")
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    parser = argparse.ArgumentParser(
+        description="Diagnose, simulate buyer form, and non-destructively auto-fix Pixozy model ZIPs."
+    )
+    parser.add_argument("zip_path", nargs="?", help="Path to Pixozy model ZIP (artwork.json or info.txt)")
+    parser.add_argument("--fix", action="store_true", help="Apply safe auto-fixes and emit a new ZIP")
+    parser.add_argument("--out", help="Output path for fixed ZIP (default: <name>-fixed.zip)")
+    parser.add_argument(
+        "--hide-single-option",
+        action="store_true",
+        help="With --fix, also hide visible single-option layers that have a valid defaultOptionId and no fee/toggle",
+    )
+    parser.add_argument("--check-remote-fonts", action="store_true", help="Send HTTP HEAD requests to verify external font URLs")
+    parser.add_argument("--json", action="store_true", help="Output structured JSON report")
+    parser.add_argument("--version", action="store_true", help="Show current Pixozy Skills version")
+    parser.add_argument("--check-update", action="store_true", help="Check GitHub for newer Pixozy Skills releases")
+
+    args = parser.parse_args(argv)
+    if args.version:
+        print(f"pixozy-pod-model-builder v{read_skill_version()} ({SKILL_REPO_URL})")
+        return 0
+
+    if args.check_update:
+        info = check_for_skill_update()
+        if args.json:
+            print(json.dumps(info, ensure_ascii=False, indent=2))
+        elif info["error"]:
+            print(f"当前版本: v{info['local_version']} (检查远端失败: {info['error']}；仓库: {SKILL_REPO_URL})")
+        elif info["update_available"]:
+            print(
+                f"⬆️  发现新版 Pixozy Skills: v{info['remote_version']} (当前 v{info['local_version']})\n"
+                f"更新命令: npx skills add lmafwo/pixozy-skills 或在本地仓库执行 git pull ({SKILL_REPO_URL})"
+            )
+        else:
+            print(f"✅ 当前已是最新版 Pixozy Skills: v{info['local_version']} ({SKILL_REPO_URL})")
+        if not args.zip_path:
+            return 0
+
+    if not args.zip_path:
+        parser.print_help()
+        return 2
+
+    zp = Path(args.zip_path)
+    errors, warnings, summary = validate_zip(zp, check_remote_fonts=args.check_remote_fonts)
+
+    fixes: Optional[List[str]] = None
+    fixed_out: Optional[Path] = None
+    post_errors: Optional[List[str]] = None
+    post_warnings: Optional[List[str]] = None
+    post_summary: Optional[Dict[str, Any]] = None
+
+    if args.fix:
+        out_path = Path(args.out) if args.out else zp.with_name(f"{zp.stem}-fixed.zip")
+        fixes, fixed_out = fix_pixozy_zip(zp, out_path, hide_single_option=args.hide_single_option)
+        post_errors, post_warnings, post_summary = validate_zip(fixed_out, check_remote_fonts=args.check_remote_fonts)
+
+    if args.json:
+        payload = {
+            "skill_version": read_skill_version(),
+            "input": str(zp),
+            "errors": errors,
+            "warnings": warnings,
+            "summary": summary,
+            **({"fixes": fixes, "fixed_zip": str(fixed_out), "post_errors": post_errors, "post_warnings": post_warnings, "post_summary": post_summary} if args.fix else {}),
+        }
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
+    else:
+        _print_report(zp, errors, warnings, summary, fixes, fixed_out, post_errors, post_warnings, post_summary)
+
+    final_errors = post_errors if post_errors is not None else errors
+    return 1 if final_errors else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

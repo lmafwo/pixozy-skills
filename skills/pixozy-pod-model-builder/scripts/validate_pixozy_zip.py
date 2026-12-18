@@ -15,10 +15,41 @@ import math
 import re
 import struct
 import sys
+import urllib.error
+import urllib.request
 import zipfile
 import zlib
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
+
+SKILL_REPO_URL = "https://github.com/lmafwo/pixozy-skills"
+VALID_CONTROL_SLOTS_BY_LAYER_TYPE: Dict[str, Set[str]] = {
+    "option": {"option"},
+    "product": {"product"},
+    "image": {"image"},
+    "color": {"color"},
+    "text": {"text", "font", "color"},
+    "paragraph": {"text", "font", "color"},
+    "neon": {"text", "font", "color"},
+    "calendar": {"text", "font", "color"},
+}
+PRIMARY_SLOT_BY_LAYER_TYPE: Dict[str, str] = {
+    "option": "option",
+    "product": "product",
+    "image": "image",
+    "color": "color",
+    "text": "text",
+    "paragraph": "text",
+    "neon": "text",
+}
+PIXOZY_FIRST_PARTY_HOST_SUFFIXES = ("getpixozy.com", "pixozy.com")
+
+
+def read_skill_version() -> str:
+    ver_file = Path(__file__).resolve().parents[1] / "VERSION"
+    if ver_file.is_file():
+        return ver_file.read_text(encoding="utf-8").strip() or "unknown"
+    return "1.3.0"
 
 HEX6_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 HEX68_RE = re.compile(r"^#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?$")
@@ -259,6 +290,262 @@ def _as_dict(v: Any) -> Dict[str, Any]:
     return v if isinstance(v, dict) else {}
 
 
+def unwrap_pixozy_manifest(data: Any) -> Tuple[str, Optional[Dict[str, Any]], Optional[Dict[str, Any]]]:
+    """Identify and unwrap supported Pixozy ZIP manifest formats.
+
+    Returns (format_kind, artwork_dict, canonical_schema_dict):
+      - 'pixozy_artwork_template_export': Admin export artwork.json ({ type, artwork, pixozy.schema })
+      - 'shoppaas_info_txt': Standard Shoppaas / AI-generated info.txt ({ width, high, templates })
+      - 'canonical_pixozy_schema': Standalone PixozyArtworkSchema ({ version: 1, layers, mockup, printArea })
+    """
+    if not isinstance(data, dict):
+        return "unknown", None, None
+
+    if data.get("type") == "pixozy_artwork_template_export" and isinstance(data.get("artwork"), dict):
+        pix = _as_dict(data.get("pixozy"))
+        schema = pix.get("schema") if isinstance(pix.get("schema"), dict) else None
+        return "pixozy_artwork_template_export", data["artwork"], schema
+
+    if isinstance(data.get("templates"), list):
+        pix = _as_dict(data.get("pixozy"))
+        schema = pix.get("schema") if isinstance(pix.get("schema"), dict) else None
+        return "shoppaas_info_txt", data, schema
+
+    if data.get("version") == 1 and isinstance(data.get("layers"), list):
+        return "canonical_pixozy_schema", None, data
+
+    return "unknown", data, None
+
+
+def _check_img_pool_bounds(obj: Any, pool_len: int, errors: List[str], path: str = "") -> None:
+    img_keys = {"image_url", "thumb_image_url", "origin_image", "thumb_image", "url", "src"}
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            if k in img_keys and isinstance(v, int) and not isinstance(v, bool):
+                if v < 0 or v >= pool_len:
+                    errors.append(f"img_pool index out of bounds at {path}.{k}: {v} (pool length {pool_len})")
+            else:
+                _check_img_pool_bounds(v, pool_len, errors, f"{path}.{k}" if path else str(k))
+    elif isinstance(obj, list):
+        for idx, item in enumerate(obj):
+            _check_img_pool_bounds(item, pool_len, errors, f"{path}[{idx}]")
+
+
+def _extract_layer_hidden_control_info(
+    layer: Dict[str, Any],
+    schema_layer: Optional[Dict[str, Any]] = None,
+) -> Tuple[Set[str], List[Tuple[str, str]], List[Tuple[str, str]]]:
+    """Return (effective_hidden_slots, mismatched_hidden_entries, mismatched_group_entries).
+
+    Each mismatch tuple is (source_desc, bad_slot).
+    """
+    ltype = str(layer.get("type") or "")
+    allowed_slots = VALID_CONTROL_SLOTS_BY_LAYER_TYPE.get(ltype)
+    effective_hidden: Set[str] = set()
+    mismatched_hidden: List[Tuple[str, str]] = []
+    mismatched_groups: List[Tuple[str, str]] = []
+
+    prop = _as_dict(layer.get("property"))
+    pixozy_meta = _as_dict(prop.get("pixozy"))
+
+    # 1. Shoppaas multiple_control entries
+    mc = layer.get("multiple_control")
+    if isinstance(mc, list):
+        for idx, item in enumerate(mc):
+            if not isinstance(item, dict):
+                continue
+            slot = item.get("type")
+            if not isinstance(slot, str) or not slot:
+                continue
+            if item.get("visible") is False:
+                if allowed_slots is not None and slot not in allowed_slots:
+                    mismatched_hidden.append((f"multiple_control[{idx}]", slot))
+                else:
+                    effective_hidden.add(slot)
+            if item.get("group_id") is not None and allowed_slots is not None and slot not in allowed_slots:
+                mismatched_groups.append((f"multiple_control[{idx}]", slot))
+
+    # 2. Embedded property.pixozy.hiddenControls / controlGroups
+    for src_label, container in (
+        ("property.pixozy", pixozy_meta),
+        ("pixozy.schema", _as_dict(schema_layer)),
+    ):
+        hc = container.get("hiddenControls")
+        if isinstance(hc, list):
+            for slot in hc:
+                if not isinstance(slot, str) or not slot:
+                    continue
+                if allowed_slots is not None and slot not in allowed_slots:
+                    mismatched_hidden.append((f"{src_label}.hiddenControls", slot))
+                else:
+                    effective_hidden.add(slot)
+        cgs = container.get("controlGroups")
+        if isinstance(cgs, list):
+            for idx, cg in enumerate(cgs):
+                if isinstance(cg, dict) and isinstance(cg.get("slot"), str):
+                    slot = cg["slot"]
+                    if allowed_slots is not None and slot not in allowed_slots:
+                        mismatched_groups.append((f"{src_label}.controlGroups[{idx}]", slot))
+
+    # 3. Static image / non-personalized text implicit hide
+    if ltype == "image":
+        inv = _as_dict(prop.get("individuation_image"))
+        if inv.get("option") == 0:
+            effective_hidden.add("image")
+    elif ltype in ("text", "paragraph"):
+        ind = _as_dict(prop.get("individuation_text") if ltype == "text" else prop.get("individuation_paragraph"))
+        if ind.get("option") in (0, "0"):
+            effective_hidden.add("text")
+
+    return effective_hidden, mismatched_hidden, mismatched_groups
+
+
+def _check_remote_font_url(url: str) -> Optional[str]:
+    try:
+        req = urllib.request.Request(url, method="HEAD", headers={"User-Agent": "PixozySkillsValidator/1.3"})
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            code = getattr(resp, "status", 200)
+            if code >= 400:
+                return f"HTTP {code}"
+            return None
+    except urllib.error.HTTPError as e:
+        return f"HTTP {e.code}"
+    except Exception as e:
+        return str(e)
+
+
+def simulate_buyer_form(
+    artwork: Dict[str, Any],
+    schema: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Simulate what fields a buyer will actually see on the Pixozy storefront."""
+    templates = artwork.get("templates") if isinstance(artwork.get("templates"), list) else []
+    tpl0 = templates[0] if templates and isinstance(templates[0], dict) else {}
+    layers = tpl0.get("layers") if isinstance(tpl0.get("layers"), list) else []
+    schema_layers_by_id: Dict[str, Dict[str, Any]] = {}
+    if isinstance(schema, dict) and isinstance(schema.get("layers"), list):
+        for sl in schema["layers"]:
+            if isinstance(sl, dict) and sl.get("id") is not None:
+                schema_layers_by_id[str(sl["id"])] = sl
+
+    layers_by_id: Dict[str, Dict[str, Any]] = {
+        str(l.get("id")): l for l in layers if isinstance(l, dict) and l.get("id") is not None
+    }
+    _, _, options_by_cat = collect_clipart_category_tree(artwork)
+
+    visible_always: List[Dict[str, Any]] = []
+    visible_conditional: List[Dict[str, Any]] = []
+    hidden_properly: List[Dict[str, Any]] = []
+    leaked_by_mismatch: List[Dict[str, Any]] = []
+    seen_cond_group_keys: Set[str] = set()
+
+    for l in layers:
+        if not isinstance(l, dict):
+            continue
+        lid = str(l.get("id", ""))
+        ltype = str(l.get("type") or "")
+        title = str(l.get("title") or l.get("label") or f"Layer {lid}")
+        prop = _as_dict(l.get("property"))
+        sl = schema_layers_by_id.get(lid)
+
+        eff_hidden, mm_hidden, _ = _extract_layer_hidden_control_info(l, sl)
+        primary_slot = PRIMARY_SLOT_BY_LAYER_TYPE.get(ltype)
+        is_hidden = primary_slot in eff_hidden if primary_slot else False
+
+        # Determine required / options / condition
+        required = False
+        option_count = 0
+        default_name = ""
+        if ltype == "option":
+            bo = _as_dict(prop.get("base_option"))
+            required = bool(bo.get("requiredOn"))
+            apidata = _as_dict(bo.get("category")).get("apidata")
+            opts = apidata if isinstance(apidata, list) else []
+            option_count = len(opts)
+            def_id = _as_dict(bo.get("category")).get("valueDefault")
+            for o in opts:
+                if isinstance(o, dict) and o.get("id") == def_id:
+                    default_name = str(o.get("name") or "")
+                    break
+        elif ltype in ("text", "paragraph"):
+            ind = _as_dict(prop.get("individuation_text") if ltype == "text" else prop.get("individuation_paragraph"))
+            required = bool(ind.get("requiredOn"))
+            default_name = str(ind.get("defaultValue") or _as_dict(l.get("tools")).get("text") or "")
+        elif ltype == "image":
+            inv = _as_dict(prop.get("individuation_image"))
+            img_opt = inv.get("option")
+            if img_opt == 1:
+                cl = _as_dict(prop.get("clipart"))
+                required = bool(cl.get("requiredOn"))
+                cat_obj = _as_dict(cl.get("category"))
+                apidata = cat_obj.get("apidata")
+                if isinstance(apidata, list) and apidata:
+                    option_count = len(apidata)
+                elif _is_pos_int(cat_obj.get("valueCategoryId")) and cat_obj["valueCategoryId"] in options_by_cat:
+                    option_count = len(options_by_cat[cat_obj["valueCategoryId"]])
+            elif img_opt == 2:
+                cg = _as_dict(prop.get("clipartGroup"))
+                required = bool(cg.get("requiredOn"))
+            elif img_opt == 3:
+                iu = _as_dict(prop.get("imageUpload"))
+                required = bool(iu.get("requiredOn"))
+            elif img_opt == 4:
+                is_hidden = True  # shared consumer does not emit its own buyer field
+
+        if is_hidden:
+            hidden_properly.append({"id": lid, "label": title, "type": ltype, "default": default_name})
+            continue
+
+        # Check condition
+        cond = _as_dict(sl.get("condition")) if isinstance(sl, dict) else {}
+        cond_rules = cond.get("rules") if isinstance(cond.get("rules"), list) else []
+        if not cond_rules:
+            raw_cond = _as_dict(prop.get("condition"))
+            raw_opts = _as_dict(raw_cond.get("layers")).get("options")
+            if isinstance(raw_opts, list) and raw_opts:
+                cond_rules = [
+                    {"dependsOnLayerId": str(r.get("watch_option", "")), "values": r.get("desired_value") or []}
+                    for r in raw_opts
+                    if isinstance(r, dict) and r.get("watch_option") is not None
+                ]
+
+        field_info = {
+            "id": lid,
+            "label": title,
+            "type": ltype,
+            "required": required,
+            "option_count": option_count,
+            "default": default_name,
+        }
+        if mm_hidden:
+            field_info["mismatch"] = [f"{src}:{slot}" for src, slot in mm_hidden]
+            leaked_by_mismatch.append(field_info)
+
+        if cond_rules:
+            dep_ids = [str(r.get("dependsOnLayerId", "")) for r in cond_rules if isinstance(r, dict)]
+            dep_names = [str(layers_by_id.get(did, {}).get("title") or did) for did in dep_ids]
+            # Collapse sibling layers that share the same controlGroup & title
+            cgs = sl.get("controlGroups") if isinstance(sl, dict) and isinstance(sl.get("controlGroups"), list) else []
+            gid = str(cgs[0].get("groupId")) if cgs and isinstance(cgs[0], dict) and cgs[0].get("groupId") else ""
+            dedup_key = f"{gid}|{title}" if gid else f"{lid}|{title}"
+            if dedup_key in seen_cond_group_keys:
+                continue
+            seen_cond_group_keys.add(dedup_key)
+            field_info["depends_on"] = dep_names
+            if gid:
+                field_info["control_group"] = gid
+            visible_conditional.append(field_info)
+        else:
+            visible_always.append(field_info)
+
+    return {
+        "visible_always": visible_always,
+        "visible_conditional": visible_conditional,
+        "hidden_properly": hidden_properly,
+        "leaked_by_mismatch": leaked_by_mismatch,
+    }
+
+
 def collect_clipart_category_tree(
     data: Dict[str, Any],
 ) -> Tuple[Dict[int, Set[int]], Set[int], Dict[int, Set[int]]]:
@@ -317,6 +604,9 @@ def validate_template(
     clipart_children_by_parent: Optional[Dict[int, Set[int]]] = None,
     clipart_category_ids: Optional[Set[int]] = None,
     clipart_options_by_cat: Optional[Dict[int, Set[int]]] = None,
+    schema_layers_by_id: Optional[Dict[str, Dict[str, Any]]] = None,
+    seen_external_fonts: Optional[Set[str]] = None,
+    check_remote_fonts: bool = False,
 ) -> Tuple[List[str], List[str], int]:
     prefix = f"Template[{t_idx}] " if total_templates > 1 else ""
     if not isinstance(tpl, dict):
@@ -931,16 +1221,93 @@ def validate_template(
                         if dv not in option_items_by_layer[watch]:
                             errors.append(f"{loc}: condition desired_value {dv} not found in option layer {watch}")
 
+        # k. Hidden controls slot mismatch, form sanity, external font & production consistency checks
+        sl = (schema_layers_by_id or {}).get(str(lid)) if lid is not None else None
+        eff_hidden, mm_hidden, mm_groups = _extract_layer_hidden_control_info(l, sl)
+        expected_slot = PRIMARY_SLOT_BY_LAYER_TYPE.get(str(ltype or ""))
+        if mm_hidden:
+            bad_desc = ", ".join(f"{src}='{slot}'" for src, slot in mm_hidden)
+            errors.append(
+                f"{loc}: hidden control type mismatch ({bad_desc}) for layer type '{ltype}' "
+                f"(expected '{expected_slot or ltype}') — control may unexpectedly appear on the buyer form!"
+            )
+        if mm_groups and not mm_hidden:
+            bad_desc = ", ".join(f"{src}='{slot}'" for src, slot in mm_groups)
+            warnings.append(f"{loc}: control group slot mismatch ({bad_desc}) for layer type '{ltype}'")
+
+        # Form sanity: redundant single-option visible selector & hidden-required-without-default
+        if ltype == "option":
+            bo = _as_dict(prop.get("base_option"))
+            bo_cat = _as_dict(bo.get("category"))
+            apidata = bo_cat.get("apidata") if isinstance(bo_cat.get("apidata"), list) else []
+            has_fee = bo.get("priceOn") is True and any(
+                is_finite_num(p.get("price")) and p.get("price") > 0
+                for p in (_as_dict(bo.get("price")).get("value") or [])
+                if isinstance(p, dict)
+            )
+            has_toggle = bo.get("toggle") is not None or (isinstance(sl, dict) and _as_dict(_as_dict(sl.get("config")).get("option")).get("toggle") is not None)
+            if "option" not in eff_hidden and len(apidata) <= 1 and not has_fee and not has_toggle:
+                only_name = apidata[0].get("name") if apidata and isinstance(apidata[0], dict) else "<empty>"
+                warnings.append(
+                    f"{loc}: visible option layer has only {len(apidata)} choice ({only_name!r}) with no fee/toggle — "
+                    f"redundant on buyer form; hide via hiddenControls: ['option'] while keeping defaultOptionId"
+                )
+            if "option" in eff_hidden and bo.get("requiredOn") is True and bo_cat.get("valueDefault") is None:
+                errors.append(f"{loc}: hidden required option layer has no default value (category.valueDefault)")
+
+        # Production consistency: customizable buyer-facing layer excluded from production
+        if ltype == "image":
+            inv = _as_dict(prop.get("individuation_image"))
+            if inv.get("option") in (1, 2, 3) and "image" not in eff_hidden and inv.get("previewShow", True) is not False and inv.get("renderToCanvas", True) is False:
+                warnings.append(
+                    f"{loc}: buyer-customizable image layer is visible in preview (previewShow=true) "
+                    f"but excluded from production (renderToCanvas=false) — buyer edits may be missing from factory print!"
+                )
+        elif ltype in ("text", "paragraph"):
+            bt = _as_dict(prop.get("base_text") if ltype == "text" else prop.get("base_paragraph"))
+            ind = _as_dict(prop.get("individuation_text") if ltype == "text" else prop.get("individuation_paragraph"))
+            if ind.get("option", 1) not in (0, "0") and "text" not in eff_hidden and bt.get("previewShow", True) is not False and bt.get("renderToCanvas", True) is False:
+                warnings.append(
+                    f"{loc}: buyer-editable text layer is visible in preview (previewShow=true) "
+                    f"but excluded from production (renderToCanvas=false)!"
+                )
+
+        # External font URL compatibility check
+        font_urls_to_check: List[str] = []
+        if isinstance(tools.get("fontUrl"), str) and tools["fontUrl"].strip():
+            font_urls_to_check.append(tools["fontUrl"].strip())
+        if isinstance(sl, dict):
+            s_furl = _as_dict(_as_dict(_as_dict(sl.get("config")).get("text")).get("render")).get("fontUrl")
+            if isinstance(s_furl, str) and s_furl.strip() and s_furl.strip() not in font_urls_to_check:
+                font_urls_to_check.append(s_furl.strip())
+        for furl in font_urls_to_check:
+            if furl.lower().startswith("http://"):
+                errors.append(f"{loc}: insecure HTTP font URL is not supported: {furl}")
+            elif furl.lower().startswith("https://"):
+                host = furl.split("://", 1)[1].split("/", 1)[0].lower()
+                is_first_party = any(host == sfx or host.endswith("." + sfx) for sfx in PIXOZY_FIRST_PARTY_HOST_SUFFIXES)
+                if not is_first_party and (seen_external_fonts is None or furl not in seen_external_fonts):
+                    if seen_external_fonts is not None:
+                        seen_external_fonts.add(furl)
+                    warnings.append(
+                        f"{loc}: external third-party font URL ({furl}) is not bundled in ZIP or hosted on Pixozy assets "
+                        "(risk of expiry/CORS failure)"
+                    )
+                if check_remote_fonts:
+                    remote_err = _check_remote_font_url(furl)
+                    if remote_err:
+                        errors.append(f"{loc}: remote font URL unreachable ({remote_err}): {furl}")
+
     if not production_layers:
         errors.append(f"{prefix}No printable production layers found (all layers have renderToCanvas=false)!")
 
     return preview_only_layers, production_layers, len(layers)
 
 
-def validate_zip(zip_path: Path) -> Tuple[List[str], List[str], Dict[str, Any]]:
+def validate_zip(zip_path: Path, check_remote_fonts: bool = False) -> Tuple[List[str], List[str], Dict[str, Any]]:
     errors: List[str] = []
     warnings: List[str] = []
-    summary: Dict[str, Any] = {}
+    summary: Dict[str, Any] = {"skill_version": read_skill_version()}
 
     if not zip_path.is_file():
         return [f"File not found: {zip_path}"], warnings, summary
@@ -981,6 +1348,8 @@ def validate_zip(zip_path: Path) -> Tuple[List[str], List[str], Dict[str, Any]]:
         info_key = None
         if "uploads/custom/export/info.txt" in entries_lower:
             info_key = "uploads/custom/export/info.txt"
+        elif "artwork.json" in entries_lower:
+            info_key = "artwork.json"
         else:
             for k in entries_lower:
                 if k.endswith("/info.txt") or k.endswith(".json"):
@@ -988,17 +1357,42 @@ def validate_zip(zip_path: Path) -> Tuple[List[str], List[str], Dict[str, Any]]:
                     break
 
         if not info_key:
-            return errors + ["Missing required manifest: uploads/custom/export/info.txt"], warnings, summary
+            return errors + ["Missing required manifest: uploads/custom/export/info.txt or artwork.json"], warnings, summary
 
         try:
             raw_bytes = zf.read(entries_lower[info_key])
-            data = json.loads(raw_bytes.decode("utf-8-sig"))
+            raw_doc = json.loads(raw_bytes.decode("utf-8-sig"))
         except Exception as e:
             return errors + [f"Failed to parse {info_key} as JSON: {e}"], warnings, summary
 
+        fmt, artwork_data, canonical_schema = unwrap_pixozy_manifest(raw_doc)
+        summary["format"] = fmt
+        summary["manifest"] = info_key
+        summary["files_in_zip"] = len(entries_lower)
+
+        if fmt == "canonical_pixozy_schema" and canonical_schema is not None:
+            summary["name"] = canonical_schema.get("name", "<unnamed>")
+            mk = _as_dict(canonical_schema.get("mockup"))
+            summary["canvas"] = f"{mk.get('width')}x{mk.get('height')}"
+            summary["template_count"] = 1
+            summary["layer_count"] = len(canonical_schema.get("layers") or [])
+            for sl in canonical_schema.get("layers") or []:
+                if not isinstance(sl, dict):
+                    continue
+                ltype = str(sl.get("type") or "")
+                allowed = VALID_CONTROL_SLOTS_BY_LAYER_TYPE.get(ltype)
+                hc = sl.get("hiddenControls")
+                if isinstance(hc, list) and allowed is not None:
+                    for slot in hc:
+                        if isinstance(slot, str) and slot not in allowed:
+                            errors.append(
+                                f"Layer {sl.get('id')} ({sl.get('label', '')}): hiddenControls mismatch '{slot}' for layer type '{ltype}'"
+                            )
+            return errors, warnings, summary
+
+        data = artwork_data if isinstance(artwork_data, dict) else {}
         summary["name"] = data.get("name", "<unnamed>")
         summary["canvas"] = f"{data.get('width')}x{data.get('high')}"
-        summary["files_in_zip"] = len(entries_lower)
 
         # 1. Check canvas dimensions
         for dim in ("width", "high"):
@@ -1006,9 +1400,13 @@ def validate_zip(zip_path: Path) -> Tuple[List[str], List[str], Dict[str, Any]]:
             if not is_finite_num(val) or val <= 0:
                 errors.append(f"Top-level '{dim}' must be a positive number (got {val!r})")
 
+        # 1b. Check img_pool index bounds when present (e.g. Pixozy Admin exports)
+        if isinstance(data.get("img_pool"), list):
+            _check_img_pool_bounds(data, len(data["img_pool"]), errors)
+
         # 2. Check all /uploads/... references exist in ZIP + validate font structures + warn on orphans
         refs: Set[str] = set()
-        collect_upload_refs(data, refs)
+        collect_upload_refs(raw_doc, refs)
         missing_refs = sorted(r for r in refs if r not in entries_lower)
         for m in missing_refs:
             errors.append(f"Referenced asset missing from ZIP: /{m}")
@@ -1025,10 +1423,13 @@ def validate_zip(zip_path: Path) -> Tuple[List[str], List[str], Dict[str, Any]]:
                 warnings.append(f"Unreferenced file in ZIP (unused bloat): /{entry_key}")
 
         # 3. Validate imported_previews 1:1 natural pixel dimension rule
-        plan_cfg = data.get("plan_config") or {}
+        plan_cfg = _as_dict(data.get("plan_config"))
         imp = plan_cfg.get("imported_previews")
         if isinstance(imp, dict) and isinstance(imp.get("images"), list):
             for idx, img in enumerate(imp["images"]):
+                if not isinstance(img, dict):
+                    errors.append(f"imported_previews.images[{idx}] must be an object")
+                    continue
                 url = str(img.get("image_url", "")).lstrip("/").lower()
                 decl_w = img.get("width")
                 decl_h = img.get("height")
@@ -1042,7 +1443,7 @@ def validate_zip(zip_path: Path) -> Tuple[List[str], List[str], Dict[str, Any]]:
                                 f"(/{url}). This causes zoomed/cropped previews in Pixozy Admin!"
                             )
                         for li, pl in enumerate(img.get("layers") or []):
-                            if pl.get("type") == "print" and isinstance(pl.get("rect"), dict):
+                            if isinstance(pl, dict) and pl.get("type") == "print" and isinstance(pl.get("rect"), dict):
                                 rw = pl["rect"].get("width")
                                 rh = pl["rect"].get("height")
                                 if is_finite_num(rw) and is_finite_num(rh):
@@ -1056,7 +1457,7 @@ def validate_zip(zip_path: Path) -> Tuple[List[str], List[str], Dict[str, Any]]:
                 else:
                     if url.startswith("uploads/"):
                         errors.append(f"imported_previews.images[{idx}].image_url not in ZIP: /{url}")
-        else:
+        elif fmt != "pixozy_artwork_template_export":
             warnings.append("No plan_config.imported_previews defined; Pixozy Admin will show production-only preview")
 
         # 4. Validate ALL templates independently
@@ -1071,6 +1472,12 @@ def validate_zip(zip_path: Path) -> Tuple[List[str], List[str], Dict[str, Any]]:
         total_layers = 0
 
         clipart_children_by_parent, clipart_category_ids, clipart_options_by_cat = collect_clipart_category_tree(data)
+        schema_layers_by_id: Dict[str, Dict[str, Any]] = {}
+        if isinstance(canonical_schema, dict) and isinstance(canonical_schema.get("layers"), list):
+            for sl in canonical_schema["layers"]:
+                if isinstance(sl, dict) and sl.get("id") is not None:
+                    schema_layers_by_id[str(sl["id"])] = sl
+        seen_external_fonts: Set[str] = set()
 
         for t_idx, tpl in enumerate(templates):
             prev_only, prod_only, lcount = validate_template(
@@ -1082,6 +1489,9 @@ def validate_zip(zip_path: Path) -> Tuple[List[str], List[str], Dict[str, Any]]:
                 clipart_children_by_parent=clipart_children_by_parent,
                 clipart_category_ids=clipart_category_ids,
                 clipart_options_by_cat=clipart_options_by_cat,
+                schema_layers_by_id=schema_layers_by_id if t_idx == 0 else None,
+                seen_external_fonts=seen_external_fonts,
+                check_remote_fonts=check_remote_fonts,
             )
             all_preview_only.extend(prev_only)
             all_production.extend(prod_only)
@@ -1090,21 +1500,34 @@ def validate_zip(zip_path: Path) -> Tuple[List[str], List[str], Dict[str, Any]]:
         summary["layer_count"] = total_layers
         summary["preview_only_layers"] = all_preview_only
         summary["production_layers"] = all_production
+        summary["buyer_form"] = simulate_buyer_form(data, canonical_schema)
 
     return errors, warnings, summary
 
 
 def main():
-    if len(sys.argv) < 2:
-        print("Usage: python3 validate_pixozy_zip.py <model.zip> [more.zip ...]")
+    args = sys.argv[1:]
+    if not args:
+        print(f"Pixozy Skills v{read_skill_version()} — ZIP Contract Validator")
+        print("Usage: python3 validate_pixozy_zip.py [--version] [--check-remote-fonts] <model.zip> [more.zip ...]")
+        sys.exit(2)
+    if "--version" in args:
+        print(f"pixozy-pod-model-builder v{read_skill_version()} ({SKILL_REPO_URL})")
+        sys.exit(0)
+
+    check_remote_fonts = "--check-remote-fonts" in args
+    zip_args = [a for a in args if not a.startswith("--")]
+    if not zip_args:
+        print("Usage: python3 validate_pixozy_zip.py [--check-remote-fonts] <model.zip> [more.zip ...]")
         sys.exit(2)
 
     exit_code = 0
-    for arg in sys.argv[1:]:
+    for arg in zip_args:
         zp = Path(arg)
-        errors, warnings, summary = validate_zip(zp)
-        print(f"\n=== Pixozy ZIP Validation: {zp.name} ===")
+        errors, warnings, summary = validate_zip(zp, check_remote_fonts=check_remote_fonts)
+        print(f"\n=== Pixozy ZIP Validation (Skills v{read_skill_version()}): {zp.name} ===")
         if summary:
+            print(f"  Format:     {summary.get('format')} ({summary.get('manifest')})")
             print(f"  Name:       {summary.get('name')}")
             print(
                 f"  Canvas:     {summary.get('canvas')} | Templates: {summary.get('template_count', 0)} | "

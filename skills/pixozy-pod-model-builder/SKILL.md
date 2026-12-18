@@ -1,20 +1,36 @@
 ---
 name: pixozy-pod-model-builder
+metadata:
+  version: "1.3.0"
+  repository: "https://github.com/lmafwo/pixozy-skills"
 description: >-
-  Design, generate, configure, and package import-ready Pixozy POD customization
-  model ZIPs (`uploads/custom/export/info.txt` + assets + fonts) without needing
-  access to Pixozy's source code. Use when creating or iterating personalized POD
-  products for Shopify, Shopline, or Shoplazza in Pixozy — including modular
-  part-replacement cliparts (swappable eyes, hats, hair, outfits, linked clipart
-  groups & categoryFollow), AI image generation (photo + clipart style reference,
-  text-to-image, dynamic promptInputs & ordered photo processing), acrylic/glass
-  light effects, 3D embroidery, custom jewelry chains, paid option add-on fees
-  & quantities, curved text, calendars, maps, and preview-vs-production separation.
+  Official Pixozy AI Model Builder, Diagnostics & Auto-Fix Assistant. Design,
+  generate, diagnose, repair, and package import-ready Pixozy POD customization
+  model ZIPs (`uploads/custom/export/info.txt` OR Admin-exported `artwork.json`)
+  without needing access to Pixozy's source code. Use when creating, auditing, or
+  fixing personalized POD products for Shopify, Shopline, or Shoplazza in Pixozy
+  — including diagnosing extra/leaked buyer form fields (e.g. hidden control type
+  mismatches like `Template`), simulating buyer storefront forms, checking font &
+  production consistency, modular part-replacement cliparts (swappable eyes, hats,
+  hair, outfits, linked `clipartGroup` & `categoryFollow`), AI image generation
+  (photo + clipart style reference, text-to-image, dynamic `promptInputs` &
+  `orderedProcessing`), acrylic/glass light effects, 3D embroidery, custom
+  jewelry chains, paid add-on fees & quantities, curved text, calendars, and maps.
 ---
 
-# Pixozy POD Model Builder
+# Pixozy POD Model Builder & Diagnostics Assistant (`v1.3.0`)
 
-Create, modify, validate, and package **Pixozy-compatible customization model ZIPs** that merchants can drag directly into Pixozy Admin (`Artworks → Import`, password left blank) and publish on **Shopify, Shopline, and Shoplazza**.
+Create, diagnose, repair, validate, and package **Pixozy-compatible customization model ZIPs** that merchants can drag directly into Pixozy Admin (`Artworks → Import`, password left blank) and publish on **Shopify, Shopline, and Shoplazza**.
+
+> **Version & Update Reminder**: Whenever you finish diagnosing or building a model — or if you encounter an unfamiliar Pixozy schema field — run `python3 scripts/diagnose_and_fix_pixozy_zip.py --check-update` (or note your current `VERSION`) and remind the user to update `pixozy-skills` when a newer release exists on https://github.com/lmafwo/pixozy-skills.
+
+## Two Core Workflows
+
+1. **Workflow A — Build a New POD Model ZIP from Scratch / Reference** (Steps 1–5 below).
+2. **Workflow B — Diagnose & Auto-Fix an Existing Pixozy ZIP** (Admin-exported `artwork.json` OR AI-generated `info.txt`):
+   - Run `python3 scripts/diagnose_and_fix_pixozy_zip.py <input.zip>` to inspect templates/layers, hidden-control mismatches (e.g., an `option` layer accidentally hiding `"image"` instead of `"option"` so `Template` leaks onto the storefront), redundant single-option fields, external font risks, preview-vs-production consistency, and the exact **Buyer Storefront View Simulation**.
+   - Run `python3 scripts/diagnose_and_fix_pixozy_zip.py <input.zip> --fix --out <fixed.zip>` to non-destructively generate a repaired, import-ready ZIP while preserving original files, default values, conditions, and production settings.
+   - Details in [`references/07-diagnostics-autofix-and-export.md`](./references/07-diagnostics-autofix-and-export.md).
 
 ## Core Philosophy
 
@@ -95,6 +111,7 @@ Before handing a ZIP to the merchant:
 | [`references/04-options-fees-conditions.md`](./references/04-options-fees-conditions.md) | Paid add-ons (`priceOn` + `price.value`), multi-select & per-item quantity limits, conditional display (`condition`), availability, color/clipart links |
 | [`references/05-dynamic-vectors-calendar.md`](./references/05-dynamic-vectors-calendar.md) | `calendar` (heart/circle/rect + part colors + date rules), `jewelry-chain`, `map`, `moon-phase`, `star-map`, `qrcode`, 13 native vector engines |
 | [`references/06-clipart-parts-and-ai-assets.md`](./references/06-clipart-parts-and-ai-assets.md) | Modular part-replacement cliparts (eyes/hats/hair), `clipartGroup` + `categoryFollow` + `grouped_reposition`, 5 runtime AI modes (`{当前上传图片}`, `promptInputs`, `referenceLayerId`, `text-to-image`), and Agent-side part alignment playbook |
+| [`references/07-diagnostics-autofix-and-export.md`](./references/07-diagnostics-autofix-and-export.md) | Admin-exported `artwork.json` format, hidden control slot rules, form sanity & external font audits, buyer storefront simulation, non-destructive `--fix`, and Skills version update checks |
 | [`examples/minimal-acrylic-nightlight-info.json`](./examples/minimal-acrylic-nightlight-info.json) | Copy-ready example: acrylic LED text + paid wooden base fee upsell + AI photo upload |
 | [`examples/minimal-calendar-polaroid-info.json`](./examples/minimal-calendar-polaroid-info.json) | Copy-ready example: rounded photo mask + Valentine heart calendar + preview-only optical glass sheen |
 | [`examples/modular-character-clipart-ai-info.json`](./examples/modular-character-clipart-ai-info.json) | Copy-ready example: grouped base character + swappable eyes + `categoryFollow` hats (`grouped_reposition` + `layerToggle`) + clipart-referenced AI photo generation |

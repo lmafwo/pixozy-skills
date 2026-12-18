@@ -506,6 +506,212 @@ class TestPixozySkillScripts(unittest.TestCase):
                 self.assertEqual(g, 0)
                 self.assertEqual(b, 0)
 
+    def _build_admin_export_zip(self, dest: Path, hidden_slot: str = "image", img_pool_oob: bool = False, prod_mismatch: bool = False):
+        doc = {
+            "type": "pixozy_artwork_template_export",
+            "version": 1,
+            "exportedAt": "2026-12-18T00:00:00.000Z",
+            "artwork": {
+                "id": "art-1",
+                "name": "Couple Pixel Blanket",
+                "width": 789,
+                "high": 982,
+                "style": "PNG-RGB",
+                "img_pool": ["https://assets.getpixozy.com/bg.png", "https://assets.getpixozy.com/char1.png"],
+                "clipart_categories": [
+                    {
+                        "id": 5001,
+                        "pid": 0,
+                        "name": "1st Player Character",
+                        "category_type": "clipart_category",
+                        "list": [
+                            {"id": 50011, "relation_id": 5001, "name": "Swordfighter", "type": "image", "image_url": 1},
+                            {"id": 50012, "relation_id": 5001, "name": "Mage", "type": "image", "image_url": 99 if img_pool_oob else 1},
+                        ],
+                    }
+                ],
+                "templates": [
+                    {
+                        "id": 1,
+                        "tid": 1,
+                        "name": "Default",
+                        "layers": [
+                            {
+                                "id": 100,
+                                "layer_id": 100,
+                                "index_layer": 3,
+                                "visible": True,
+                                "title": "Template",
+                                "type": "option",
+                                "multiple_control": [{"group_id": 900100, "type": hidden_slot, "visible": False}],
+                                "tools": {"type": "option", "left": 0, "top": 0, "width": 0, "height": 0},
+                                "property": {
+                                    "pixozy": {
+                                        "id": "100",
+                                        "type": "option",
+                                        "label": "Template",
+                                        "required": True,
+                                        "hiddenControls": [hidden_slot],
+                                        "controlGroups": [{"slot": hidden_slot, "groupId": "900100"}],
+                                        "config": {"option": {"defaultOptionId": 9001, "options": [{"id": 9001, "name": "Custom"}]}},
+                                    },
+                                    "condition": {},
+                                    "base_option": {
+                                        "text": "Template",
+                                        "requiredOn": True,
+                                        "priceOn": False,
+                                        "category": {
+                                            "value": 8186,
+                                            "valueDefault": 9001,
+                                            "showType": 1,
+                                            "apidata": [{"id": 9001, "relation_id": 8186, "name": "Custom", "type": "addition", "order": 1}],
+                                        },
+                                    },
+                                },
+                            },
+                            {
+                                "id": 101,
+                                "layer_id": 101,
+                                "index_layer": 2,
+                                "visible": True,
+                                "title": "Name",
+                                "type": "text",
+                                "tools": {
+                                    "type": "text",
+                                    "left": 396,
+                                    "top": 834,
+                                    "width": 419,
+                                    "height": 48,
+                                    "text": "ERIC & TINA",
+                                    "fontUrl": "https://cdn.thirdparty.example/font.ttf",
+                                },
+                                "property": {
+                                    "base_text": {"renderToCanvas": not prod_mismatch, "previewShow": True},
+                                    "individuation_text": {"title": "Name", "option": 1, "requiredOn": True, "defaultValue": "ERIC & TINA"},
+                                },
+                            },
+                            {
+                                "id": 102,
+                                "layer_id": 102,
+                                "index_layer": 1,
+                                "visible": True,
+                                "title": "1st Player Character",
+                                "type": "image",
+                                "tools": {"type": "image", "left": 0, "top": 0, "width": 789, "height": 982, "src": 1},
+                                "property": {
+                                    "individuation_image": {"option": 1, "renderToCanvas": True, "previewShow": True},
+                                    "clipart": {"title": "1st Player Character", "requiredOn": True, "category": {"valueCategoryId": 5001, "valueDefault": 50011}},
+                                },
+                            },
+                        ],
+                    }
+                ],
+            },
+            "pixozy": {
+                "id": "art-1",
+                "name": "Couple Pixel Blanket",
+                "status": "active",
+                "schema": {
+                    "version": 1,
+                    "name": "Couple Pixel Blanket",
+                    "mockup": {"url": "https://assets.getpixozy.com/bg.png", "width": 789, "height": 982},
+                    "printArea": {"x": 0, "y": 0, "width": 789, "height": 982},
+                    "layers": [
+                        {
+                            "id": "100",
+                            "type": "option",
+                            "label": "Template",
+                            "required": True,
+                            "hiddenControls": [hidden_slot],
+                            "controlGroups": [{"slot": hidden_slot, "groupId": "900100"}],
+                            "config": {"option": {"defaultOptionId": 9001, "options": [{"id": 9001, "name": "Custom"}]}},
+                        },
+                        {"id": "101", "type": "text", "label": "Name", "required": True},
+                        {"id": "102", "type": "image", "label": "1st Player Character", "required": True},
+                    ],
+                },
+            },
+        }
+        with zipfile.ZipFile(dest, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr("artwork.json", json.dumps(doc, ensure_ascii=False, indent=2))
+        return doc
+
+    def test_diagnose_and_autofix_admin_export_artwork_json(self):
+        from diagnose_and_fix_pixozy_zip import fix_pixozy_zip
+        from validate_pixozy_zip import read_skill_version
+
+        self.assertRegex(read_skill_version(), r"^\d+\.\d+\.\d+$")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            orig_zip = t / "blanket.zip"
+            fixed_zip = t / "blanket-fixed.zip"
+            self._build_admin_export_zip(orig_zip, hidden_slot="image", img_pool_oob=True, prod_mismatch=True)
+            orig_bytes_before = orig_zip.read_bytes()
+
+            errors, warnings, summary = validate_zip(orig_zip)
+            self.assertEqual(summary["format"], "pixozy_artwork_template_export")
+            self.assertEqual(summary["template_count"], 1)
+            self.assertEqual(summary["layer_count"], 3)
+            self.assertTrue(any("hidden control type mismatch" in e for e in errors), errors)
+            self.assertTrue(any("img_pool index out of bounds" in e for e in errors), errors)
+            self.assertTrue(any("visible option layer has only 1 choice" in w for w in warnings), warnings)
+            self.assertTrue(any("external third-party font URL" in w for w in warnings), warnings)
+            self.assertTrue(any("excluded from production" in w for w in warnings), warnings)
+            self.assertEqual(len(summary["buyer_form"]["leaked_by_mismatch"]), 1)
+            self.assertEqual(summary["buyer_form"]["leaked_by_mismatch"][0]["label"], "Template")
+
+            # Clean export with ONLY hidden-control mismatch -> auto-fix produces 0 errors and hides Template!
+            orig_clean = t / "blanket-mismatch-only.zip"
+            self._build_admin_export_zip(orig_clean, hidden_slot="image", img_pool_oob=False, prod_mismatch=False)
+            clean_bytes_before = orig_clean.read_bytes()
+            fixes, out_path = fix_pixozy_zip(orig_clean, fixed_zip)
+            self.assertEqual(out_path, fixed_zip)
+            self.assertEqual(orig_clean.read_bytes(), clean_bytes_before, "Original ZIP must not be modified")
+            self.assertEqual(len(fixes), 1)
+
+            post_errors, post_warnings, post_summary = validate_zip(fixed_zip)
+            self.assertEqual(post_errors, [], post_errors)
+            self.assertEqual(post_summary["buyer_form"]["leaked_by_mismatch"], [])
+            hidden_labels = [h["label"] for h in post_summary["buyer_form"]["hidden_properly"]]
+            visible_labels = [v["label"] for v in post_summary["buyer_form"]["visible_always"]]
+            self.assertIn("Template", hidden_labels)
+            self.assertNotIn("Template", visible_labels)
+            self.assertIn("Name", visible_labels)
+            self.assertIn("1st Player Character", visible_labels)
+            # Confirm defaultOptionId was preserved in the fixed JSON
+            with zipfile.ZipFile(fixed_zip, "r") as zf:
+                fixed_doc = json.loads(zf.read("artwork.json").decode("utf-8"))
+            self.assertEqual(fixed_doc["artwork"]["templates"][0]["layers"][0]["property"]["base_option"]["category"]["valueDefault"], 9001)
+            self.assertEqual(fixed_doc["pixozy"]["schema"]["layers"][0]["hiddenControls"], ["option"])
+            self.assertEqual(fixed_doc["pixozy"]["schema"]["layers"][0]["controlGroups"], [{"slot": "option", "groupId": "900100"}])
+
+    def test_autofix_hide_single_option_flag(self):
+        from diagnose_and_fix_pixozy_zip import fix_pixozy_zip
+
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            src = t / "single-opt.zip"
+            dst = t / "single-opt-fixed.zip"
+            doc = self._build_admin_export_zip(src, hidden_slot="option")
+            # Remove all hidden controls from Template so it's a visible redundant single-option layer
+            del doc["artwork"]["templates"][0]["layers"][0]["multiple_control"]
+            del doc["artwork"]["templates"][0]["layers"][0]["property"]["pixozy"]["hiddenControls"]
+            del doc["pixozy"]["schema"]["layers"][0]["hiddenControls"]
+            with zipfile.ZipFile(src, "w") as zf:
+                zf.writestr("artwork.json", json.dumps(doc))
+
+            errors, warnings, summary = validate_zip(src)
+            self.assertEqual(errors, [])
+            self.assertTrue(any("visible option layer has only 1 choice" in w for w in warnings), warnings)
+
+            fixes, _ = fix_pixozy_zip(src, dst, hide_single_option=True)
+            self.assertEqual(len(fixes), 1)
+            post_errors, post_warnings, post_summary = validate_zip(dst)
+            self.assertEqual(post_errors, [])
+            self.assertFalse(any("visible option layer has only 1 choice" in w for w in post_warnings), post_warnings)
+            self.assertIn("Template", [h["label"] for h in post_summary["buyer_form"]["hidden_properly"]])
+
 
 if __name__ == "__main__":
     unittest.main()
