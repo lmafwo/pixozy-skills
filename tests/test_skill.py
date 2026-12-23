@@ -712,6 +712,159 @@ class TestPixozySkillScripts(unittest.TestCase):
             self.assertFalse(any("visible option layer has only 1 choice" in w for w in post_warnings), post_warnings)
             self.assertIn("Template", [h["label"] for h in post_summary["buyer_form"]["hidden_properly"]])
 
+    def test_catches_text_occlusion_invisible_text_and_pip_preview(self):
+        """Regression for v2.0.0: blanket name covered by full-frame image + socks PiP undersized preview."""
+        with tempfile.TemporaryDirectory() as tmp:
+            stage = Path(tmp) / "stage"
+            out_zip = Path(tmp) / "pip_occlude.zip"
+            data = build_stage_from_example(stage, "minimal-calendar-polaroid-info.json")
+            # Shrink print rect inside 800x800 while artwork already embeds full-canvas mockup-bg.jpg -> PiP + aspect mismatch!
+            data["plan_config"]["imported_previews"]["images"][0]["layers"][0]["rect"] = {
+                "left": 180,
+                "top": 180,
+                "width": 440,
+                "height": 300,
+                "angle": 0,
+            }
+            # Put full-canvas opaque mockup ABOVE editable text (overlapping!) + add an off-canvas invisible text layer
+            for l in data["templates"][0]["layers"]:
+                if l["id"] == 101:  # mockup bg (0..1600)
+                    l["index_layer"] = 99
+                    l["title"] = "Blanket Color Background"
+                if l["id"] == 301:  # editable text inside canvas -> occluded by 101!
+                    l["index_layer"] = 2
+                    l["property"]["base_text"]["previewShow"] = False
+            off_text = copy.deepcopy(next(l for l in data["templates"][0]["layers"] if l["id"] == 301))
+            off_text["id"] = 302
+            off_text["layer_id"] = 302
+            off_text["title"] = "Off-Canvas Name"
+            off_text["property"]["base_text"]["previewShow"] = True
+            off_text["tools"]["left"] = 2800
+            data["templates"][0]["layers"].append(off_text)
+            (stage / "uploads/custom/export/info.txt").write_text(json.dumps(data), encoding="utf-8")
+            pack_zip(stage, out_zip)
+            errors, warnings, _ = validate_zip(out_zip)
+            self.assertEqual(errors, [], errors)
+            self.assertTrue(any("picture-in-picture" in w for w in warnings), warnings)
+            self.assertTrue(any("aspect ratio" in w for w in warnings), warnings)
+            self.assertTrue(any("placed ABOVE editable text" in w for w in warnings), warnings)
+            self.assertTrue(any("previewShow=false" in w for w in warnings), warnings)
+            self.assertTrue(any("outside canvas" in w for w in warnings), warnings)
+
+    def test_validate_store_csv_clean_and_defects(self):
+        launch_scripts = Path(__file__).resolve().parents[1] / "skills/pixozy-storefront-launch-qa/scripts"
+        sys.path.insert(0, str(launch_scripts))
+        from validate_store_csv import read_skill_version as launch_ver, validate_store_csv
+
+        self.assertEqual(launch_ver(), "2.0.0")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            # 1. Clean universal Shopify / Shoplazza / Shopline CSV
+            clean_csv = t / "clean.csv"
+            clean_csv.write_text(
+                "Handle,Title,Body (HTML),Vendor,Type,Tags,Published,Option1 Name,Option1 Value,Option2 Name,Option2 Value,Variant SKU,Variant Price,Variant Compare At Price,Image Src,Image Position,Image Alt Text,Variant Image\n"
+                'custom-block-sign,"Personalized Building Block Name Sign","<p>Custom name sign with bright yellow outer rim.</p>",MyBrand,Home Decor,"custom,gift",FALSE,Size,Small,Color,Yellow Rim,MB-BLK-S,29.99,39.99,https://cdn.mybrand.com/hero-finished-sign.jpg,1,"Finished personalized name sign",https://cdn.mybrand.com/hero-finished-sign.jpg\n'
+                'custom-block-sign,,,,,,,Size,Large,Color,Yellow Rim,MB-BLK-L,39.99,49.99,https://cdn.mybrand.com/detail-yellow-border.jpg,2,"Close-up outer yellow border",https://cdn.mybrand.com/detail-yellow-border.jpg\n'
+                'custom-block-sign,,,,,,,,,,,,,,https://cdn.mybrand.com/size-chart.jpg,3,"Dimension guide",\n',
+                encoding="utf-8",
+            )
+            errors, warnings, summary = validate_store_csv(
+                clean_csv,
+                competitor_domains=["duckbe.com", "gossby.com"],
+                competitor_brands=["Duckbe", "Gossby"],
+            )
+            self.assertEqual(errors, [], errors)
+            self.assertEqual(warnings, [], warnings)
+            self.assertEqual(len(summary["products"]), 1)
+            self.assertEqual(summary["products"][0]["variant_count"], 2)
+            self.assertEqual(summary["products"][0]["gallery_count"], 3)
+
+            # 2. Defective CSV: blank mockup at Position 1, leaked competitor brand/domain, Compare At < Price, duplicate variant, gap in positions, low-res thumb
+            bad_csv = t / "bad.csv"
+            bad_csv.write_text(
+                "Handle,Title,Body (HTML),Vendor,Type,Tags,Published,Option1 Name,Option1 Value,Variant SKU,Variant Price,Variant Compare At Price,Image Src,Image Position,Image Alt Text,Variant Image\n"
+                'bad-socks,"Duckbe Fuzzy Socks","<p>Visit https://duckbe.com for details</p>",Duckbe,Socks,socks,TRUE,Color,Beige,SKU-1,19.99,14.99,https://cdn.example.com/blank-mockup-bg.jpg,1,"Blank sock base",https://cdn.example.com/unlinked-variant.jpg\n'
+                'bad-socks,,,,,,,Color,Beige,SKU-2,19.99,,https://cdn.example.com/detail_small.jpg,3,"Detail",\n',
+                encoding="utf-8",
+            )
+            errors2, warnings2, _ = validate_store_csv(
+                bad_csv,
+                competitor_domains=["duckbe.com"],
+                competitor_brands=["Duckbe"],
+            )
+            self.assertTrue(any("blank/template/preview-base mockup" in e for e in errors2), errors2)
+            self.assertTrue(any("competitor domain 'duckbe.com' leaked" in e for e in errors2), errors2)
+            self.assertTrue(any("competitor brand 'Duckbe' leaked" in e for e in errors2), errors2)
+            self.assertTrue(any("Variant Compare At Price (14.99) < Variant Price (19.99)" in e for e in errors2), errors2)
+            self.assertTrue(any("duplicate variant option combination" in e for e in errors2), errors2)
+            self.assertTrue(any("not contiguous" in w for w in warnings2), warnings2)
+            self.assertTrue(any("low-res thumbnail" in w for w in warnings2), warnings2)
+            self.assertTrue(any("Variant Image is not in Image Src gallery" in w for w in warnings2), warnings2)
+
+    def test_transparent_clipart_above_text_no_false_positive_and_scaled_mockup_pip(self):
+        """Deep review regression: transparent PNG hat above text must NOT false-alarm; scaled mockup triggers PiP."""
+        with tempfile.TemporaryDirectory() as tmp:
+            stage = Path(tmp) / "stage"
+            out_zip = Path(tmp) / "trans_hat.zip"
+            data = build_stage_from_example(stage, "modular-character-clipart-ai-info.json")
+            # Put transparent PNG hat (303) ABOVE editable Pet Name (401) -> must NOT warn about occlusion!
+            for l in data["templates"][0]["layers"]:
+                if l["id"] == 303:
+                    l["index_layer"] = 6
+                    l["tools"]["width"] = 1600
+                    l["tools"]["height"] = 1600
+                    l["tools"]["left"] = 0
+                    l["tools"]["top"] = 0
+                if l["id"] == 401:
+                    l["index_layer"] = 5
+                if l["id"] == 501:
+                    l["index_layer"] = 7
+                if l["id"] == 101:
+                    # 800x800 with scaleX=2, scaleY=2 fills 1600x1600 canvas
+                    l["tools"]["width"] = 800
+                    l["tools"]["height"] = 800
+                    l["tools"]["scaleX"] = 2
+                    l["tools"]["scaleY"] = 2
+            data["templates"][0]["layers"].sort(key=lambda x: x["index_layer"], reverse=True)
+            # Shrink imported_previews rect to 400x400 inside 800x800 -> scaled 2x mockup must trigger PiP!
+            data["plan_config"]["imported_previews"]["images"][0]["layers"][0]["rect"] = {
+                "left": 200, "top": 200, "width": 400, "height": 400, "angle": 0,
+            }
+            (stage / "uploads/custom/export/info.txt").write_text(json.dumps(data), encoding="utf-8")
+            pack_zip(stage, out_zip)
+            errors, warnings, _ = validate_zip(out_zip)
+            self.assertEqual(errors, [], errors)
+            self.assertFalse(any("placed ABOVE editable text" in w for w in warnings), warnings)
+            self.assertTrue(any("picture-in-picture" in w for w in warnings), warnings)
+
+    def test_validate_store_csv_deep_edge_cases(self):
+        """Deep review regression: unquoted comma, duplicate SKU, unnamed Option2, invalid Published, Chinese/CamelCase blank hero, case-only handle."""
+        launch_scripts = Path(__file__).resolve().parents[1] / "skills/pixozy-storefront-launch-qa/scripts"
+        sys.path.insert(0, str(launch_scripts))
+        from validate_store_csv import validate_store_csv
+
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            edge_csv = t / "edge.csv"
+            edge_csv.write_text(
+                "Handle,Title,Body (HTML),Vendor,Published,Option1 Name,Option1 Value,Option2 Name,Option2 Value,Variant SKU,Variant Price,Image Src,Image Position,Image Alt Text\n"
+                'My-Blanket,"Plush Blanket","<img src=\'http://insecure.example/a.jpg\'>",MyBrand,yes,Size,Small,,Pink,DUP-SKU,29.99,https://cdn.mybrand.com/BlankMockup.png,1,"空白底图"\n'
+                'my-blanket,,,,,,Large,,Blue,DUP-SKU,$39.99,,2,"Missing src"\n'
+                'unquoted-prod,Bad, Title, With Comma,"<p>hi</p>",MyBrand,FALSE,Size,M,,,19.99,https://cdn.mybrand.com/hero.jpg,1,"Hero"\n',
+                encoding="utf-8",
+            )
+            errors, warnings, _ = validate_store_csv(edge_csv)
+            self.assertTrue(any("Published must be TRUE or FALSE" in e for e in errors), errors)
+            self.assertTrue(any("Option2 Value ('Pink') provided without Option2 Name" in e for e in errors), errors)
+            self.assertTrue(any("blank/template/preview-base mockup" in e for e in errors), errors)
+            self.assertTrue(any("case-only Handle collision" in e for e in errors), errors)
+            self.assertTrue(any("duplicate Variant SKU 'DUP-SKU'" in e for e in errors), errors)
+            self.assertTrue(any("without currency symbol" in e for e in errors), errors)
+            self.assertTrue(any("Image Position ('2') provided without Image Src" in e for e in errors), errors)
+            self.assertTrue(any("extra overflow column(s)" in e for e in errors), errors)
+            self.assertTrue(any("insecure http:// or local image src" in w for w in warnings), warnings)
+
 
 if __name__ == "__main__":
     unittest.main()

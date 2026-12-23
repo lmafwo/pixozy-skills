@@ -595,6 +595,49 @@ def _validate_clipart_placement(val: Any, label: str, errors: List[str]) -> None
             errors.append(f"{label}.{k} must be a positive finite number")
 
 
+def _is_png_opaque(raw: bytes) -> Optional[bool]:
+    """Return True if PNG has no alpha channel & no tRNS chunk; False if alpha/tRNS exists; None if non-PNG."""
+    if len(raw) < 33 or raw[:8] != b"\x89PNG\r\n\x1a\n":
+        return None
+    color_type = raw[25]
+    if color_type in (4, 6):
+        return False
+    # Scan chunks for tRNS
+    pos = 8
+    while pos + 8 <= len(raw):
+        length = struct.unpack(">I", raw[pos : pos + 4])[0]
+        ctype = raw[pos + 4 : pos + 8]
+        pos += 12 + length
+        if ctype == b"tRNS":
+            return False
+        if ctype == b"IDAT" or ctype == b"IEND":
+            break
+    return True
+
+
+def _layer_bbox(tools: Dict[str, Any]) -> Optional[Tuple[float, float, float, float]]:
+    w = tools.get("width")
+    h = tools.get("height")
+    x = tools.get("left")
+    y = tools.get("top")
+    if not (is_finite_num(w) and is_finite_num(h) and is_finite_num(x) and is_finite_num(y)):
+        return None
+    sx = abs(tools.get("scaleX", 1)) if is_finite_num(tools.get("scaleX")) else 1.0
+    sy = abs(tools.get("scaleY", 1)) if is_finite_num(tools.get("scaleY")) else 1.0
+    ew, eh = float(w) * sx, float(h) * sy
+    if ew <= 0 or eh <= 0:
+        return None
+    ox = str(tools.get("originX") or "left").lower()
+    oy = str(tools.get("originY") or "top").lower()
+    x0 = float(x) - (ew / 2.0 if ox == "center" else ew if ox == "right" else 0.0)
+    y0 = float(y) - (eh / 2.0 if oy == "center" else eh if oy == "bottom" else 0.0)
+    return (x0, y0, x0 + ew, y0 + eh)
+
+
+def _boxes_overlap(a: Tuple[float, float, float, float], b: Tuple[float, float, float, float]) -> bool:
+    return a[0] < b[2] and a[2] > b[0] and a[1] < b[3] and a[3] > b[1]
+
+
 def validate_template(
     tpl: Any,
     t_idx: int,
@@ -607,6 +650,9 @@ def validate_template(
     schema_layers_by_id: Optional[Dict[str, Dict[str, Any]]] = None,
     seen_external_fonts: Optional[Set[str]] = None,
     check_remote_fonts: bool = False,
+    canvas_w: Optional[float] = None,
+    canvas_h: Optional[float] = None,
+    opaque_zip_assets: Optional[Dict[str, bool]] = None,
 ) -> Tuple[List[str], List[str], int]:
     prefix = f"Template[{t_idx}] " if total_templates > 1 else ""
     if not isinstance(tpl, dict):
@@ -1266,11 +1312,25 @@ def validate_template(
         elif ltype in ("text", "paragraph"):
             bt = _as_dict(prop.get("base_text") if ltype == "text" else prop.get("base_paragraph"))
             ind = _as_dict(prop.get("individuation_text") if ltype == "text" else prop.get("individuation_paragraph"))
-            if ind.get("option", 1) not in (0, "0") and "text" not in eff_hidden and bt.get("previewShow", True) is not False and bt.get("renderToCanvas", True) is False:
-                warnings.append(
-                    f"{loc}: buyer-editable text layer is visible in preview (previewShow=true) "
-                    f"but excluded from production (renderToCanvas=false)!"
-                )
+            if ind.get("option", 1) not in (0, "0") and "text" not in eff_hidden:
+                if bt.get("previewShow", True) is False:
+                    warnings.append(
+                        f"{loc}: buyer-editable text layer has previewShow=false — custom name/text will NOT appear in storefront preview!"
+                    )
+                if bt.get("previewShow", True) is not False and bt.get("renderToCanvas", True) is False:
+                    warnings.append(
+                        f"{loc}: buyer-editable text layer is visible in preview (previewShow=true) "
+                        f"but excluded from production (renderToCanvas=false)!"
+                    )
+                op_val = tools.get("opacity")
+                if is_finite_num(op_val) and op_val <= 0:
+                    warnings.append(f"{loc}: buyer-editable text layer has opacity={op_val} — text will be invisible!")
+                tx, ty = tools.get("left"), tools.get("top")
+                if canvas_w and canvas_h and is_finite_num(tx) and is_finite_num(ty):
+                    if tx < -canvas_w * 0.2 or tx > canvas_w * 1.2 or ty < -canvas_h * 0.2 or ty > canvas_h * 1.2:
+                        warnings.append(
+                            f"{loc}: buyer-editable text position ({tx}, {ty}) falls outside canvas {canvas_w}x{canvas_h} — text may not be visible!"
+                        )
 
         # External font URL compatibility check
         font_urls_to_check: List[str] = []
@@ -1297,6 +1357,65 @@ def validate_template(
                     remote_err = _check_remote_font_url(furl)
                     if remote_err:
                         errors.append(f"{loc}: remote font URL unreachable ({remote_err}): {furl}")
+
+    # l. Z-order occlusion check: opaque or backdrop-like image overlapping buyer-editable text below it
+    if canvas_w and canvas_h and canvas_w > 0 and canvas_h > 0:
+        canvas_area = canvas_w * canvas_h
+        overlay_hints = ("sheen", "gloss", "overlay", "frame", "border", "reflection", "highlight", "glass", "shadow", "light")
+        backdrop_hints = ("bg", "background", "mockup", "blanket", "base", "backdrop", "surface", "fabric", "sock", "plaque")
+        opaque_images: List[Tuple[int, str, Any, Tuple[float, float, float, float]]] = []
+        editable_texts: List[Tuple[int, str, Any, Optional[Tuple[float, float, float, float]]]] = []
+        for idx_pos, l in enumerate(dict_layers):
+            ltype = l.get("type")
+            lid = l.get("id")
+            title = str(l.get("title") or "")
+            tools = _as_dict(l.get("tools"))
+            prop = _as_dict(l.get("property"))
+            z = l.get("index_layer") if isinstance(l.get("index_layer"), int) and not isinstance(l.get("index_layer"), bool) else (len(dict_layers) - idx_pos)
+            if ltype == "image":
+                inv = _as_dict(prop.get("individuation_image"))
+                img_opt = inv.get("option", 0)
+                op = tools.get("opacity", 1)
+                bbox = _layer_bbox(tools)
+                if not bbox:
+                    continue
+                area = (bbox[2] - bbox[0]) * (bbox[3] - bbox[1])
+                src_str = str(tools.get("src") or l.get("url") or "").strip()
+                src_low = src_str.lower()
+                src_key = src_low.lstrip("/")
+                looks_like_overlay = any(h in title.lower() or h in src_low for h in overlay_hints)
+                looks_like_backdrop = any(h in title.lower() or h in src_low for h in backdrop_hints)
+                is_definitely_opaque = src_low.endswith((".jpg", ".jpeg")) or (
+                    opaque_zip_assets is not None and opaque_zip_assets.get(src_key) is True
+                )
+                is_known_transparent = opaque_zip_assets is not None and opaque_zip_assets.get(src_key) is False
+                # Flag if: (a) definitely opaque (JPEG or non-alpha PNG) covering >=50% canvas, OR
+                #          (b) full-canvas (>=75%) backdrop-named layer (unless known transparent non-backdrop overlay)
+                should_flag = (
+                    (is_definitely_opaque and area >= canvas_area * 0.50)
+                    or (looks_like_backdrop and area >= canvas_area * 0.75 and not is_known_transparent)
+                )
+                if (
+                    img_opt in (0, 1, 2)
+                    and inv.get("previewShow", True) is not False
+                    and (not is_finite_num(op) or op >= 0.85)
+                    and not looks_like_overlay
+                    and should_flag
+                ):
+                    opaque_images.append((z, title, lid, bbox))
+            elif ltype in ("text", "paragraph"):
+                ind = _as_dict(prop.get("individuation_text") if ltype == "text" else prop.get("individuation_paragraph"))
+                sl_t = (schema_layers_by_id or {}).get(str(lid)) if lid is not None else None
+                eff_h, _, _ = _extract_layer_hidden_control_info(l, sl_t)
+                if ind.get("option", 1) not in (0, "0") and "text" not in eff_h:
+                    editable_texts.append((z, title, lid, _layer_bbox(tools)))
+        for tz, ttitle, tlid, tbox in editable_texts:
+            for iz, ititle, ilid, ibox in opaque_images:
+                if iz > tz and (tbox is None or _boxes_overlap(ibox, tbox)):
+                    warnings.append(
+                        f"{prefix}Layer {ilid} ({ititle}, index_layer={iz}) is an opaque/backdrop image placed ABOVE "
+                        f"editable text Layer {tlid} ({ttitle}, index_layer={tz}) — custom text may be completely covered in preview!"
+                    )
 
     if not production_layers:
         errors.append(f"{prefix}No printable production layers found (all layers have renderToCanvas=false)!")
@@ -1412,6 +1531,7 @@ def validate_zip(zip_path: Path, check_remote_fonts: bool = False) -> Tuple[List
             errors.append(f"Referenced asset missing from ZIP: /{m}")
         summary["referenced_assets"] = len(refs)
 
+        opaque_zip_assets: Dict[str, bool] = {}
         for entry_key, zinfo in entries_lower.items():
             ext = Path(entry_key).suffix.lower()
             if ext in FONT_EXTENSIONS:
@@ -1419,10 +1539,41 @@ def validate_zip(zip_path: Path, check_remote_fonts: bool = False) -> Tuple[List
                 font_err = validate_font_bytes(fbytes)
                 if font_err:
                     errors.append(f"Invalid or corrupt font file /{entry_key}: {font_err}")
+            elif ext in (".jpg", ".jpeg"):
+                opaque_zip_assets[entry_key] = True
+            elif ext == ".png":
+                op_flag = _is_png_opaque(zf.read(zinfo))
+                if op_flag is not None:
+                    opaque_zip_assets[entry_key] = op_flag
             if entry_key != info_key and entry_key not in refs:
                 warnings.append(f"Unreferenced file in ZIP (unused bloat): /{entry_key}")
 
-        # 3. Validate imported_previews 1:1 natural pixel dimension rule
+        canvas_w = float(data["width"]) if is_finite_num(data.get("width")) and data["width"] > 0 else None
+        canvas_h = float(data["high"]) if is_finite_num(data.get("high")) and data["high"] > 0 else None
+
+        # Detect whether any template already embeds a full-canvas preview-only background mockup (Mode A)
+        has_embedded_full_mockup = False
+        raw_tpls = data.get("templates") if isinstance(data.get("templates"), list) else []
+        if canvas_w and canvas_h:
+            for tpl_item in raw_tpls:
+                if not isinstance(tpl_item, dict):
+                    continue
+                for l in tpl_item.get("layers") or []:
+                    if not isinstance(l, dict) or l.get("type") != "image":
+                        continue
+                    inv = _as_dict(_as_dict(l.get("property")).get("individuation_image"))
+                    tl = _as_dict(l.get("tools"))
+                    bbox = _layer_bbox(tl)
+                    op = tl.get("opacity", 1) if is_finite_num(tl.get("opacity")) else 1
+                    if inv.get("renderToCanvas") is False and inv.get("previewShow", True) is not False and op >= 0.85 and bbox:
+                        area = (bbox[2] - bbox[0]) * (bbox[3] - bbox[1])
+                        if area >= canvas_w * canvas_h * 0.8:
+                            has_embedded_full_mockup = True
+                            break
+                if has_embedded_full_mockup:
+                    break
+
+        # 3. Validate imported_previews 1:1 natural pixel dimension rule + picture-in-picture guard
         plan_cfg = _as_dict(data.get("plan_config"))
         imp = plan_cfg.get("imported_previews")
         if isinstance(imp, dict) and isinstance(imp.get("images"), list):
@@ -1454,6 +1605,23 @@ def validate_zip(zip_path: Path, check_remote_fonts: bool = False) -> Tuple[List
                                             f"imported_previews.images[{idx}].layers[{li}].rect ({rw}x{rh}) exceeds "
                                             f"natural image size ({nat_w}x{nat_h}) — will cause zoom clipping!"
                                         )
+                                    else:
+                                        area_ratio = (rw * rh) / max(1.0, float(nat_w * nat_h))
+                                        if has_embedded_full_mockup and area_ratio < 0.85:
+                                            warnings.append(
+                                                f"imported_previews.images[{idx}].layers[{li}].rect covers only {area_ratio * 100:.0f}% "
+                                                f"of /{url}, while artwork already embeds a full-canvas mockup background — "
+                                                f"causes an undersized 'picture-in-picture' preview! Use a 1:1 full-frame transparent base (Mode A) "
+                                                f"or remove the embedded mockup from artwork (Mode B)."
+                                            )
+                                        if canvas_w and canvas_h:
+                                            art_ar = canvas_w / canvas_h
+                                            rect_ar = rw / rh
+                                            if abs(art_ar - rect_ar) / max(art_ar, rect_ar) > 0.15:
+                                                warnings.append(
+                                                    f"imported_previews.images[{idx}].layers[{li}].rect aspect ratio ({rect_ar:.2f}) "
+                                                    f"differs significantly from artwork canvas ({art_ar:.2f}) — preview may shrink or letterbox!"
+                                                )
                 else:
                     if url.startswith("uploads/"):
                         errors.append(f"imported_previews.images[{idx}].image_url not in ZIP: /{url}")
@@ -1492,6 +1660,9 @@ def validate_zip(zip_path: Path, check_remote_fonts: bool = False) -> Tuple[List
                 schema_layers_by_id=schema_layers_by_id if t_idx == 0 else None,
                 seen_external_fonts=seen_external_fonts,
                 check_remote_fonts=check_remote_fonts,
+                canvas_w=canvas_w,
+                canvas_h=canvas_h,
+                opaque_zip_assets=opaque_zip_assets,
             )
             all_preview_only.extend(prev_only)
             all_production.extend(prod_only)

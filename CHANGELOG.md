@@ -2,6 +2,19 @@
 
 All notable changes to `pixozy-skills` will be documented in this file.
 
+## [2.0.0] - 2026-12-23
+
+### Added
+- **New Companion Skill: `skills/pixozy-storefront-launch-qa` (`v2.0.0`)** — End-to-end launch, universal store CSV validation, Chrome admin import, Pixozy Tools export, Campaign (`营销活动`) print-area sizing, and side-by-side visual QA across **Shopify, Shoplazza (店匠), and Shopline**:
+  - `SKILL.md`: 5-phase workflow from reference URL visual ledger → copy/image optimization & CSV → Chrome import & admin polish → Pixozy Tools + Campaign print-area configuration (Mode A vs Mode B single-source backdrop rule) → mandatory 6-point side-by-side visual QA gate.
+  - `references/01-universal-store-csv-contract.md`: Universal Shopify-compatible CSV schema, strict Hero Position 1 & detail-image ordering rules, multi-platform gotchas (Shopify / Shoplazza / Shopline), and copy/pricing hygiene.
+  - `references/02-pixozy-tools-campaign-and-visual-qa.md`: Visual effects fidelity ledger (outer yellow/white `imageContourBorder` / text `stroke` / embroidery / acrylic), Campaign print-area sizing anti-PiP rules, and 6-point storefront comparison gate.
+  - `scripts/validate_store_csv.py`: Zero-dependency CSV validator checking missing/blank/template hero images at `Image Position = 1`, non-contiguous or duplicated gallery positions, low-res thumbnails, invalid `Variant Price` / `Variant Compare At Price`, duplicate variant combos, leaked competitor domains/brands, and optional `--check-images` HTTP HEAD checks.
+- **New Model-Builder Preview Defect Guards (`skills/pixozy-pod-model-builder` `v2.0.0`)**:
+  - **Z-Order Text Occlusion Check**: Warns when a full-canvas opaque image layer (e.g. `Blanket Color` clipart) is placed above an editable `text`/`paragraph` layer (`Custom Name`), catching hidden custom names.
+  - **Invisible / Off-Canvas Editable Text Check**: Warns on buyer-editable text with `previewShow: false`, `opacity <= 0`, or coordinates outside canvas bounds.
+  - **Picture-in-Picture & Aspect-Ratio Preview Check**: Warns when `imported_previews` print `rect` covers `< 85%` of `image_url` while the artwork already embeds a full-canvas preview mockup (preventing undersized inner-box previews) or mismatches artwork canvas aspect ratio by `> 15%`.
+
 ## [1.3.0] - 2026-12-18
 
 ### Added

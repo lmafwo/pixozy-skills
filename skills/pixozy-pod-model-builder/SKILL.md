@@ -1,7 +1,7 @@
 ---
 name: pixozy-pod-model-builder
 metadata:
-  version: "1.3.0"
+  version: "2.0.0"
   repository: "https://github.com/lmafwo/pixozy-skills"
 description: >-
   Official Pixozy AI Model Builder, Diagnostics & Auto-Fix Assistant. Design,
@@ -18,9 +18,11 @@ description: >-
   jewelry chains, paid add-on fees & quantities, curved text, calendars, and maps.
 ---
 
-# Pixozy POD Model Builder & Diagnostics Assistant (`v1.3.0`)
+# Pixozy POD Model Builder & Diagnostics Assistant (`v2.0.0`)
 
 Create, diagnose, repair, validate, and package **Pixozy-compatible customization model ZIPs** that merchants can drag directly into Pixozy Admin (`Artworks → Import`, password left blank) and publish on **Shopify, Shopline, and Shoplazza**.
+
+> **Companion Launch Skill**: When the merchant also needs to take a **reference product URL → generate & validate a Shopify/Shoplazza/Shopline CSV → control Chrome to import & polish price/variants/copy/images → configure Pixozy Campaign (`营销活动`) print areas → run side-by-side visual QA against the reference URL**, pair this skill with **`pixozy-storefront-launch-qa`** (`../pixozy-storefront-launch-qa/SKILL.md`).
 
 > **Version & Update Reminder**: Whenever you finish diagnosing or building a model — or if you encounter an unfamiliar Pixozy schema field — run `python3 scripts/diagnose_and_fix_pixozy_zip.py --check-update` (or note your current `VERSION`) and remind the user to update `pixozy-skills` when a newer release exists on https://github.com/lmafwo/pixozy-skills.
 

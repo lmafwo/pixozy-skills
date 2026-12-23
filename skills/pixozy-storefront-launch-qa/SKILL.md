@@ -1,0 +1,118 @@
+---
+name: pixozy-storefront-launch-qa
+metadata:
+  version: "2.0.0"
+  repository: "https://github.com/lmafwo/pixozy-skills"
+description: >-
+  End-to-end POD product launch, store CSV generation/validation, Chrome admin
+  import, Pixozy Tools design export, Pixozy Campaign (营销活动) print-area
+  configuration, and side-by-side competitor visual QA for Shopify, Shoplazza
+  (店匠), and Shopline. Use whenever a merchant shares a reference/competitor
+  product URL to launch a similar personalized product in their own store,
+  generate and validate a universal Shopify-compatible CSV, control Chrome to
+  import and polish price/variants/copy/images in store admin, configure Pixozy
+  Campaign mockups & print areas, or audit why a live preview differs from the
+  reference (missing outer yellow/white border, blank mockup at Position 1,
+  wrong detail-image order, custom text not showing, or undersized
+  picture-in-picture preview).
+---
+
+# Pixozy Storefront Launch & Visual QA (`v2.0.0`)
+
+Launch personalized POD products from a **reference product URL** to a **verified live storefront** across **Shopify, Shoplazza (店匠), and Shopline** — pairing seamlessly with **`pixozy-pod-model-builder`** and the **Pixozy Tools** Chrome extension.
+
+> **Version & Update Reminder**: Run `python3 scripts/validate_store_csv.py --version` (or `../pixozy-pod-model-builder/scripts/diagnose_and_fix_pixozy_zip.py --check-update`) periodically and remind the merchant to update `pixozy-skills` when newer releases are published on https://github.com/lmafwo/pixozy-skills.
+
+---
+
+## Standard 5-Phase Launch & QA Workflow
+
+### Phase 1: Reference URL Deconstruction & Visual Spec Ledger (先对账，再动手)
+Before generating any CSV, image, or campaign config, open the reference product URL (via Chrome/browser control) and write a concise **Visual & Merchandising Ledger**:
+1. **Visual Effects & Borders**: Does the reference have an **outer contour border** (e.g., yellow/white sticker or acrylic/block rim → `tools.imageContourBorder` or outer border layer), **text stroke/shadow**, **3D embroidery stitches**, **acrylic/LED glow**, or **custom alpha mask**? Record exact colors, thicknesses, and positions so nothing gets dropped!
+2. **Merchandising & Gallery Order**: Record exact image roles (`Position 1` = finished personalized hero showcase; `Position 2..N` = craft close-up, lifestyle/gift scenes, color/style showcase, size chart).
+3. **Customization Controls & Defaults**: List every buyer input (text inputs + default sample text, color swatches, fonts, styles, clipart parts, paid add-ons) and conditional links.
+4. **Backdrop Architecture Decision (Pick ONE — Never Mix!)**:
+   - **Mode A (Self-Contained Artwork Preview)**: Artwork contains full-canvas preview-only background mockup (`renderToCanvas: false, previewShow: true`), and preview wrapper uses `100%` full-frame `transparent-800x800.png` (`left: 0, top: 0, width: 800, height: 800`).
+   - **Mode B (Campaign Mockup Projection)**: Campaign mockup IS the clean blank product photo (`100%` frame), and the artwork has a **transparent background** (NO baked-in product photo!) projected onto the exact physical print/embroidery zone `rect`.
+   - **NEVER mix Mode A + Mode B** — putting a product photo inside BOTH the Campaign mockup and the Artwork at a smaller `rect` creates an ugly **"picture-in-picture" undersized inner box**!
+
+Read:
+- Universal CSV, copywriting, image order & multi-platform rules: [`references/01-universal-store-csv-contract.md`](./references/01-universal-store-csv-contract.md)
+- Pixozy Tools export, Campaign print-area sizing & 6-point visual QA: [`references/02-pixozy-tools-campaign-and-visual-qa.md`](./references/02-pixozy-tools-campaign-and-visual-qa.md)
+
+---
+
+### Phase 2: Copywriting, Image Optimization & Universal Store CSV
+Generate a **Shopify-compatible Product CSV** (universally importable into **Shopify, Shoplazza / 店匠, and Shopline**):
+1. **Copywriting Optimization (文案优化)**:
+   - Rewrite Title, emotional hook, selling bullets, material/size/care specs, and personalization guide cleanly for the merchant's own brand.
+   - **Zero Competitor Leaks**: Strip ALL competitor brand names, competitor URLs (`gossby.com`, `duckbe.com`, `macorner.co`, etc.), competitor SKUs, and watermarked images from `Title`, `Vendor`, `Body (HTML)`, `Tags`, and `Image Src`.
+2. **Image Optimization & Strict Gallery Ordering (图片优化与排序铁律)**:
+   - **`Image Position = 1` MUST be a finished personalized hero showcase photo** (e.g., completed name sign / embroidered blanket / embroidered socks).
+   - **NEVER put a blank preview base, flat template, or transparent canvas at `Image Position = 1`!** Keep blank preview mockups inside the Pixozy ZIP or Campaign mockup config, NOT as the store's hero card image.
+   - Use high-resolution clean URLs (avoid `_small` / `width=200` thumbnails); keep `Image Position` contiguous (`1, 2, 3...`) and map `Variant Image` accurately to each color/style variant.
+3. **Run Automated CSV Pre-Flight Validation BEFORE Importing**:
+   ```bash
+   python3 scripts/validate_store_csv.py ./product-import.csv \
+     --competitor-domains gossby.com,duckbe.com \
+     --competitor-brands Gossby,Duckbe \
+     --check-images
+   ```
+   Fix every `[ERROR]` and review every `[WARN]` before opening the store admin!
+
+---
+
+### Phase 3: Chrome Control — Import CSV & Post-Import Admin Inspection
+When controlling Chrome to upload into **Shopify / Shoplazza (店匠) / Shopline**:
+1. Never invent credentials; if the store admin requires login, pause and let the merchant sign in.
+2. Import the validated CSV through the platform's standard Product Import UI.
+3. **Immediately open the imported product in Store Admin** and verify all 4 areas (fix inline if the platform altered anything during import):
+   - **Media Gallery Order**: Confirm Position 1 is the finished hero showcase (NOT a blank preview base!) and detail/lifestyle/size images are in the exact intended order. Drag-reorder if needed.
+   - **Variants & Pricing**: Confirm every variant's `Price`, `Compare-at Price`, `SKU`, and `Variant Image` match cleanly with no duplicate or missing variants.
+   - **Title, Vendor & Description**: Confirm formatted HTML renders cleanly with no broken inline images and zero competitor names/links.
+   - **Status**: Keep as Draft until Phase 5 Visual QA passes (unless the merchant explicitly authorized immediate publishing).
+
+---
+
+### Phase 4: Pixozy Tools Export & Campaign (`营销活动`) Configuration
+1. **Design Model Preparation**:
+   - Export the customization model ZIP via **Pixozy Tools Chrome extension** (or author/adapt one using `pixozy-pod-model-builder`).
+   - Always run `../pixozy-pod-model-builder/scripts/diagnose_and_fix_pixozy_zip.py <model.zip> --fix --out <model-fixed.zip>` BEFORE importing into Pixozy Admin to catch:
+     - Extra leaked `Template` options (hidden-control slot mismatch)
+     - Full-canvas color/blanket image accidentally placed **above** editable `Custom Name` text (z-order occlusion!)
+     - Editable text with `previewShow: false`, `opacity: 0`, off-canvas coordinates, or fragile third-party external fonts
+     - Missing outer yellow/white border (`imageContourBorder` / `stroke`)
+     - Picture-in-picture undersized `imported_previews` print rects
+2. **Import into Pixozy Admin → Artworks (`定制模型`)** and verify both **Preview (`成品预览`)** and **Production (`生产稿`)** tabs, then save once.
+3. **Configure Pixozy Campaign (`营销活动`)**:
+   - Bind the store product and map EVERY store variant (`Color` / `Size` / `Style`) cleanly.
+   - **Carefully verify Print Area (`打印区域尺寸大小与位置`)**:
+     - Check print area `width`, `height`, `left`, `top`, `angle`, and aspect ratio against the physical printable/embroidery zone on the mockup!
+     - Confirm **Mode A vs Mode B** single-source backdrop rule (never double-nest a product mockup inside another product photo!).
+     - Confirm switching variants (e.g., pink blanket → beige blanket, or sock color) keeps the custom text/embroidery visible, crisp, and accurately placed!
+
+---
+
+### Phase 5: Mandatory Side-by-Side Visual QA vs Reference URL (最终放行门禁)
+Open **both** the **original reference product URL** and **your live storefront preview** side-by-side in Chrome and verify all **6 gates** (do NOT mark complete until all 6 pass!):
+
+| # | Gate | What to Verify |
+| :-: | :--- | :--- |
+| 1 | **Gallery & Hero Order** | Position 1 is a finished personalized hero showcase (NOT a blank preview base); detail images follow logical order. |
+| 2 | **Default Customization Visible** | Without touching any input, the default custom name/design is clearly rendered on the preview (never blank!). |
+| 3 | **Framing & Print-Area Scale** | Preview fills 100% cleanly; NO undersized floating "picture-in-picture" box; print/embroidery size matches real product proportions. |
+| 4 | **Effects & Border Fidelity** | Every item in the Phase 1 Visual Ledger (outer yellow/white border, `imageContourBorder`, text stroke, embroidery stitch texture, acrylic glow) matches the reference. |
+| 5 | **Live Interactive Sync** | Editing the custom name, changing thread/font/color/style, and switching store variants updates the preview immediately with 0px drift and no covered text. |
+| 6 | **Production Output Purity** | Pixozy Admin `生产稿` tab outputs pure print/embroidery artwork with zero background mockup or preview-only sheen. |
+
+---
+
+## Companion Tools & References
+
+| File | What's Inside |
+| :--- | :--- |
+| [`references/01-universal-store-csv-contract.md`](./references/01-universal-store-csv-contract.md) | Universal Shopify-compatible CSV schema for Shopify, Shoplazza (店匠) & Shopline, copy/image optimization rules, gallery ordering, competitor leak checks |
+| [`references/02-pixozy-tools-campaign-and-visual-qa.md`](./references/02-pixozy-tools-campaign-and-visual-qa.md) | Pixozy Tools Chrome export workflow, Campaign print-area sizing & Mode A/B anti-PiP rules, visual effects ledger, and 6-point side-by-side QA checklist |
+| [`scripts/validate_store_csv.py`](./scripts/validate_store_csv.py) | Zero-dependency CSV pre-flight validator (hero image Position 1 guard, blank-base leak detection, gallery sequence, variants/pricing, competitor leak scan, optional `--check-images`) |
+| `../pixozy-pod-model-builder/` | Companion skill for building, diagnosing, and auto-fixing Pixozy customization model ZIPs |
