@@ -409,8 +409,8 @@ def _print_report(
 
     if errors or warnings:
         print(
-            "\n📮 遇到导出/导入/规则误报或漏报？运行以下命令生成脱敏反馈包（自动去重并生成 GitHub Issue 链接）:\n"
-            f"   python3 {Path(__file__).resolve().parent / 'collect_pixozy_feedback.py'} --zip <model.zip> --summary \"简要描述现象\""
+            "\n📮 遇到导出/导入/规则误报或漏报？无需 GitHub 账号，运行以下命令即可生成脱敏反馈并一键上报 Pixozy 官方（自动通知飞书团队）:\n"
+            f"   python3 {Path(__file__).resolve().parent / 'collect_pixozy_feedback.py'} --zip <model.zip> --summary \"简要描述现象\" --submit-pixozy"
         )
 
     print(f"\n💡 Skills 版本: v{ver} | 定期运行 `--check-update` 或 `git pull` 获取最新规则 ({SKILL_REPO_URL})")

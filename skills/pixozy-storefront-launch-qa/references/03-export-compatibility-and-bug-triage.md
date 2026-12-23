@@ -90,9 +90,9 @@ When a defect is found, **NEVER guess which system caused it**. Compare the same
 
 ---
 
-## 5. Automated Error Feedback & Optimization Collector (`collect_pixozy_feedback.py`)
+## 5. No-Login Error Feedback & Feishu Notification Collector (`collect_pixozy_feedback.py`)
 
-Instead of writing bug reports by hand, use the zero-dependency collector script to **automatically diagnose, scrub private data, deduplicate by fingerprint, record locally, and generate a one-click GitHub Issue URL**:
+Merchants do **NOT** need a GitHub account to report defects. Use the zero-dependency collector script to **automatically diagnose, scrub private data, deduplicate by fingerprint, print a WeChat/Feishu support copy card, and (with user confirmation) submit directly to Pixozy's official Feishu relay (`--submit-pixozy`)**:
 
 ```bash
 python3 ../pixozy-pod-model-builder/scripts/collect_pixozy_feedback.py \
@@ -105,14 +105,16 @@ python3 ../pixozy-pod-model-builder/scripts/collect_pixozy_feedback.py \
   --source-url "https://gossby.com/en-us/product/..." \
   --summary "积木姓名牌：颜色切换不联动且姓名重影" \
   --expected "切换 Red/Blue/Pink 实时更新底板且姓名只显示一次" \
-  --actual "切换 Blue 后底板未更新，姓名重影且暴露内部 Size 字段"
+  --actual "切换 Blue 后底板未更新，姓名重影且暴露内部 Size 字段" \
+  --submit-pixozy
 ```
 
 What it produces in `~/.pixozy-skills/feedback/<timestamp>-<fingerprint>/`:
 1. `feedback-record.json` — Anonymized machine-readable diagnostics + dedup fingerprint.
-2. `github-issue-draft.md` — Ready-to-paste Markdown issue report.
-3. `~/.pixozy-skills/feedback/feedback-log.jsonl` — Cumulative local feedback ledger.
-4. **Pre-filled GitHub Issue URL** + `gh issue create` CLI command (zero silent telemetry; optional `--submit-webhook <https-url|env>` ONLY when explicitly opted in).
+2. `support-copy-card.txt` — Compact 8-line WeChat / Feishu support copy card (paste directly to customer support; zero GitHub account required).
+3. `github-issue-draft.md` — Optional developer GitHub Issue draft.
+4. `~/.pixozy-skills/feedback/feedback-log.jsonl` — Cumulative local feedback ledger.
+5. **Instant Pixozy Receipt ID (`FB-YYYYMMDD-XXXXXX`)** when `--submit-pixozy` is passed (forwarded straight to Pixozy's Feishu engineering group via `https://app.getpixozy.com/api/public/skills-feedback`; zero silent telemetry). Internal teams can also pass `--submit-webhook env` with `PIXOZY_FEEDBACK_WEBHOOK` set to a Feishu Bot URL (auto-formats native Feishu interactive cards + supports `PIXOZY_FEISHU_SECRET` HMAC signing).
 
 To review top recurring bugs across sessions and prioritize Skills/Pixozy fixes:
 ```bash

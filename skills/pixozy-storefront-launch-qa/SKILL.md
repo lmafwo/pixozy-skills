@@ -1,7 +1,7 @@
 ---
 name: pixozy-storefront-launch-qa
 metadata:
-  version: "2.1.0"
+  version: "2.2.0"
   repository: "https://github.com/lmafwo/pixozy-skills"
 description: >-
   End-to-end POD product launch, store CSV generation/validation, Chrome admin
@@ -17,7 +17,7 @@ description: >-
   picture-in-picture preview).
 ---
 
-# Pixozy Storefront Launch & Visual QA (`v2.1.0`)
+# Pixozy Storefront Launch & Visual QA (`v2.2.0`)
 
 Launch personalized POD products from a **reference product URL** to a **verified live storefront** across **Shopify, Shoplazza (店匠), and Shopline** — pairing seamlessly with **`pixozy-pod-model-builder`** and the **Pixozy Tools** Chrome extension.
 
@@ -110,7 +110,7 @@ Open **both** the **original reference product URL** and **your live storefront 
 | 5 | **Live Interactive Sync** | Editing the custom name, changing thread/font/color/style, and switching store variants updates the preview immediately with 0px drift and no covered text. |
 | 6 | **Production Output Purity** | Pixozy Admin `生产稿` tab outputs pure print/embroidery artwork with zero background mockup or preview-only sheen, and matches each size variant's physical dimensions (plus front/back for double-sided items). |
 
-> **Multi-Variant Matrix & Error Feedback Collection**: For multi-size/multi-color exports (e.g. Gossby Building Block Name Signs, Flexi Name Keychains, Couple Keychain Sets), run the **Size × Color × Text-Length (`A / EMMA / LUCAS / BENJAMIN`) Matrix QA** and **4-Stage Attribution Triage** in [`references/03-export-compatibility-and-bug-triage.md`](./references/03-export-compatibility-and-bug-triage.md). Whenever a raw export, import, CSV, or live preview defect needs to be collected for Pixozy engineering or Skills rule optimization, run `python3 ../pixozy-pod-model-builder/scripts/collect_pixozy_feedback.py --zip <model.zip> [--csv <import.csv>] --category <cat> --source-platform <site> --target-platform <platform> --summary "<desc>"` to emit a **privacy-redacted feedback bundle + pre-filled GitHub Issue link** (and `--stats` to aggregate recurring patterns).
+> **Multi-Variant Matrix & No-Login Error Feedback Collection**: For multi-size/multi-color exports (e.g. Gossby Building Block Name Signs, Flexi Name Keychains, Couple Keychain Sets), run the **Size × Color × Text-Length (`A / EMMA / LUCAS / BENJAMIN`) Matrix QA** and **4-Stage Attribution Triage** in [`references/03-export-compatibility-and-bug-triage.md`](./references/03-export-compatibility-and-bug-triage.md). Whenever a raw export, import, CSV, or live preview defect needs to be reported (even if the merchant has **no GitHub account**), ask for confirmation and run `python3 ../pixozy-pod-model-builder/scripts/collect_pixozy_feedback.py --zip <model.zip> [--csv <import.csv>] --category <cat> --source-platform <site> --target-platform <platform> --summary "<desc>" --submit-pixozy` to submit a **privacy-redacted report to Pixozy's official Feishu relay** (returning a receipt ID) + emit a **WeChat/Feishu support copy card** + local `--stats` log.
 
 ---
 

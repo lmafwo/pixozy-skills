@@ -30,8 +30,10 @@ Examples:
 from __future__ import annotations
 
 import argparse
+import base64
 import datetime
 import hashlib
+import hmac
 import json
 import os
 import re
@@ -51,7 +53,11 @@ if LAUNCH_SCRIPTS_DIR.is_dir():
     sys.path.insert(0, str(LAUNCH_SCRIPTS_DIR))
 
 GITHUB_NEW_ISSUE_BASE = f"{SKILL_REPO_URL}/issues/new"
+DEFAULT_PIXOZY_FEEDBACK_ENDPOINT = "https://app.getpixozy.com/api/public/skills-feedback"
 DEFAULT_FEEDBACK_DIR = Path.home() / ".pixozy-skills" / "feedback"
+FEISHU_WEBHOOK_RE = re.compile(
+    r"^https://open\.(?:feishu\.cn|larksuite\.com)/open-apis/bot/v2/hook/[A-Za-z0-9_-]{8,128}$"
+)
 
 VALID_CATEGORIES = (
     "export-bug",
@@ -352,6 +358,134 @@ def build_prefilled_github_issue_url(title: str, body: str, category: str, max_u
         clipped = body[:next_len].rstrip() + suffix
 
 
+def render_support_copy_card(record: Dict[str, Any], receipt_id: str = "") -> str:
+    """Render a compact 8-line plain-text card for merchants to paste into WeChat / Feishu support."""
+    env = record["environment"]
+    zd = record.get("zip_diagnostics") if isinstance(record.get("zip_diagnostics"), dict) else None
+    cd = record.get("csv_diagnostics") if isinstance(record.get("csv_diagnostics"), dict) else None
+    compat = zd.get("compatibility") if zd and isinstance(zd.get("compatibility"), dict) else {}
+    risks = compat.get("risk_counts") if isinstance(compat.get("risk_counts"), dict) else {}
+    active_risks = [f"{k}={v}" for k, v in risks.items() if isinstance(v, int) and v > 0]
+
+    lines = [
+        f"【Pixozy 脱敏问题反馈】{('回执 ' + receipt_id + ' | ') if receipt_id else ''}指纹 #{record['fingerprint']}",
+        f"分类/阶段：{record['category']} / {record['stage']} | Skills v{record['skill_version']}",
+        f"来源→店铺：{env['source_platform']} → {env['target_platform']} | 采集插件：{env['collector_version']}",
+        f"问题摘要：{_sanitize_single_line(record['summary'])}",
+    ]
+    if env.get("source_url"):
+        lines.append(f"参考链接：{env['source_url']}")
+    if zd:
+        lines.append(
+            f"ZIP 诊断：状态={compat.get('status', 'UNKNOWN')} | 画布={zd.get('canvas')} | "
+            f"图层={zd.get('layer_count')} | 错误={zd.get('error_count')} 告警={zd.get('warning_count')}"
+        )
+        if active_risks:
+            lines.append(f"风险项：{', '.join(active_risks)}")
+        if zd.get("errors"):
+            lines.append(f"首要错误：{zd['errors'][0]}")
+    elif cd:
+        lines.append(
+            f"CSV 校验：商品={cd.get('product_count')} | 错误={cd.get('error_count')} 告警={cd.get('warning_count')}"
+        )
+    if record["details"].get("actual"):
+        lines.append(f"实际表现：{_sanitize_single_line(record['details']['actual'])[:160]}")
+    lines.append("（本卡片已自动脱敏；如需提供原始 ZIP 排查，请附带上方回执号/指纹私发客服）")
+    return "\n".join(lines) + "\n"
+
+
+def sign_feishu_webhook(timestamp_seconds: str, secret: str) -> str:
+    string_to_sign = f"{timestamp_seconds}\n{secret}".encode("utf-8")
+    digest = hmac.new(string_to_sign, b"", digestmod=hashlib.sha256).digest()
+    return base64.b64encode(digest).decode("utf-8")
+
+
+def build_feishu_card_payload(
+    record: Dict[str, Any],
+    receipt_id: str = "",
+    feishu_secret: str = "",
+    now_ts: Optional[int] = None,
+) -> Dict[str, Any]:
+    """Format an anonymized feedback record as a native Feishu Bot interactive card."""
+    env = record["environment"]
+    zd = record.get("zip_diagnostics") if isinstance(record.get("zip_diagnostics"), dict) else None
+    cd = record.get("csv_diagnostics") if isinstance(record.get("csv_diagnostics"), dict) else None
+    compat = zd.get("compatibility") if zd and isinstance(zd.get("compatibility"), dict) else {}
+    status = str(compat.get("status") or ("BLOCKED" if cd and cd.get("error_count", 0) > 0 else "REPORTED"))
+    color = "red" if (status == "BLOCKED" or record["category"].endswith(("-bug", "-mismatch"))) else ("orange" if status == "NEEDS_REVIEW" else "blue")
+
+    fields: List[Dict[str, Any]] = []
+    if receipt_id:
+        fields.append({"is_short": True, "text": {"tag": "lark_md", "content": f"**回执单号**\n{receipt_id}"}})
+    fields.extend([
+        {"is_short": True, "text": {"tag": "lark_md", "content": f"**去重指纹**\n#{record['fingerprint']}"}},
+        {"is_short": True, "text": {"tag": "lark_md", "content": f"**分类 / 阶段**\n{record['category']} / {record['stage']}"}},
+        {"is_short": True, "text": {"tag": "lark_md", "content": f"**来源 → 店铺**\n{env['source_platform']} → {env['target_platform']}"}},
+        {"is_short": True, "text": {"tag": "lark_md", "content": f"**Skills / 采集插件**\nv{record['skill_version']} / {env['collector_version']}"}},
+        {"is_short": True, "text": {"tag": "lark_md", "content": f"**兼容状态**\n{status}"}},
+    ])
+
+    summary_lines = [f"**问题摘要**：{_sanitize_single_line(record['summary'])}"]
+    if env.get("source_url"):
+        summary_lines.append(f"**参考链接**：{env['source_url']}")
+    if record["details"].get("actual"):
+        summary_lines.append(f"**实际表现**：{record['details']['actual']}")
+    if record["details"].get("expected"):
+        summary_lines.append(f"**预期效果**：{record['details']['expected']}")
+
+    elements: List[Dict[str, Any]] = [
+        {"tag": "div", "fields": fields},
+        {"tag": "hr"},
+        {"tag": "markdown", "content": "\n".join(summary_lines)},
+    ]
+
+    if zd:
+        risks = compat.get("risk_counts") if isinstance(compat.get("risk_counts"), dict) else {}
+        active_risks = [f"{k}={v}" for k, v in risks.items() if isinstance(v, int) and v > 0]
+        zip_lines = [
+            f"**ZIP 诊断**：格式 `{zd.get('format')}` | 画布 `{zd.get('canvas')}` | 模板 `{zd.get('template_count')}` | 图层 `{zd.get('layer_count')}`（预览专用 {zd.get('preview_only_count')} / 生产 {zd.get('production_count')}）",
+            f"**已识别组件**：{', '.join(compat.get('detected_components') or ['basic'])}",
+        ]
+        if active_risks:
+            zip_lines.append(f"**风险计数**：{', '.join(active_risks)}")
+        if zd.get("errors"):
+            zip_lines.append(f"**关键错误（{zd.get('error_count')}）**：\n" + "\n".join(f"- {e}" for e in zd["errors"][:5]))
+        if zd.get("warnings"):
+            zip_lines.append(f"**关键告警（{zd.get('warning_count')}）**：\n" + "\n".join(f"- {w}" for w in zd["warnings"][:5]))
+        elements.extend([{"tag": "hr"}, {"tag": "markdown", "content": "\n".join(zip_lines)}])
+
+    if cd:
+        csv_lines = [
+            f"**CSV 校验**：行数 `{cd.get('row_count')}` | 商品数 `{cd.get('product_count')}` | 错误 `{cd.get('error_count')}` | 告警 `{cd.get('warning_count')}`"
+        ]
+        if cd.get("errors"):
+            csv_lines.append("**关键错误**：\n" + "\n".join(f"- {e}" for e in cd["errors"][:5]))
+        elements.extend([{"tag": "hr"}, {"tag": "markdown", "content": "\n".join(csv_lines)}])
+
+    elements.append({
+        "tag": "note",
+        "elements": [{"tag": "plain_text", "content": "由 pixozy-skills 自动脱敏生成（无密钥/隐私/原始 ZIP）。"}],
+    })
+
+    header_suffix = f" · {receipt_id}" if receipt_id else f" · #{record['fingerprint']}"
+    payload: Dict[str, Any] = {
+        "msg_type": "interactive",
+        "card": {
+            "config": {"wide_screen_mode": True},
+            "header": {
+                "template": color,
+                "title": {"tag": "plain_text", "content": f"[Pixozy Skills 反馈] {record['category']}{header_suffix}"},
+            },
+            "elements": elements,
+        },
+    }
+    if feishu_secret:
+        ts_str = str(now_ts if now_ts is not None else int(datetime.datetime.now(datetime.timezone.utc).timestamp()))
+        payload["timestamp"] = ts_str
+        payload["sign"] = sign_feishu_webhook(ts_str, feishu_secret)
+    return payload
+
+
 def save_feedback_bundle(record: Dict[str, Any], out_dir: Path) -> Dict[str, Path]:
     out_dir.mkdir(parents=True, exist_ok=True)
     ts = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d-%H%M%S")
@@ -364,16 +498,19 @@ def save_feedback_bundle(record: Dict[str, Any], out_dir: Path) -> Dict[str, Pat
     bundle_dir.mkdir(parents=True, exist_ok=False)
 
     title, md_body = render_github_issue_markdown(record)
+    support_card = render_support_copy_card(record)
     json_path = bundle_dir / "feedback-record.json"
     md_path = bundle_dir / "github-issue-draft.md"
+    card_path = bundle_dir / "support-copy-card.txt"
     log_path = out_dir / "feedback-log.jsonl"
 
     json_path.write_text(json.dumps(record, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     md_path.write_text(f"# {title}\n\n{md_body}", encoding="utf-8")
+    card_path.write_text(support_card, encoding="utf-8")
     with log_path.open("a", encoding="utf-8") as fp:
         fp.write(json.dumps(record, ensure_ascii=False) + "\n")
 
-    return {"bundle_dir": bundle_dir, "json": json_path, "markdown": md_path, "log": log_path}
+    return {"bundle_dir": bundle_dir, "json": json_path, "markdown": md_path, "support_card": card_path, "log": log_path}
 
 
 def aggregate_feedback_stats(out_dir: Path) -> Dict[str, Any]:
@@ -431,24 +568,84 @@ def aggregate_feedback_stats(out_dir: Path) -> Dict[str, Any]:
     }
 
 
-def submit_webhook(url: str, record: Dict[str, Any], timeout: float = 5.0) -> Tuple[bool, str]:
+def submit_webhook(
+    url: str,
+    record: Dict[str, Any],
+    timeout: float = 6.0,
+    webhook_format: str = "auto",
+    feishu_secret: str = "",
+) -> Tuple[bool, str]:
     if not url.lower().startswith("https://"):
         return False, "Webhook URL must use https://"
-    data = json.dumps(record, ensure_ascii=False).encode("utf-8")
+    is_feishu = webhook_format == "feishu" or (webhook_format == "auto" and bool(FEISHU_WEBHOOK_RE.match(url)))
+    body_obj: Dict[str, Any] = (
+        build_feishu_card_payload(record, feishu_secret=feishu_secret) if is_feishu else record
+    )
+    data = json.dumps(body_obj, ensure_ascii=False).encode("utf-8")
     req = urllib.request.Request(
         url,
         data=data,
         headers={
-            "Content-Type": "application/json",
+            "Content-Type": "application/json; charset=utf-8",
             "User-Agent": f"PixozySkillsFeedback/{record.get('skill_version', '0.0.0')}",
         },
         method="POST",
     )
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
-            return (200 <= resp.status < 300), f"HTTP {resp.status}"
+            resp_text = resp.read().decode("utf-8", errors="replace")
+            if not (200 <= resp.status < 300):
+                return False, f"HTTP {resp.status}"
+            if is_feishu and resp_text:
+                try:
+                    parsed = json.loads(resp_text)
+                    code = parsed.get("code", parsed.get("StatusCode", 0))
+                    if isinstance(code, int) and code != 0:
+                        msg = parsed.get("msg") or parsed.get("StatusMessage") or "unknown error"
+                        return False, f"Feishu error code={code}: {msg}"
+                except Exception:
+                    pass
+            return True, f"HTTP {resp.status} ({'feishu card' if is_feishu else 'raw json'})"
     except Exception as exc:
         return False, str(exc)
+
+
+def submit_to_pixozy(
+    record: Dict[str, Any],
+    endpoint: str = "",
+    timeout: float = 8.0,
+) -> Tuple[bool, str, str]:
+    """Submit anonymized feedback to Pixozy's no-login relay endpoint. Returns (ok, receipt_id, detail)."""
+    target = (endpoint or os.environ.get("PIXOZY_FEEDBACK_ENDPOINT") or DEFAULT_PIXOZY_FEEDBACK_ENDPOINT).strip()
+    if not target.lower().startswith("https://"):
+        return False, "", "Pixozy feedback endpoint must use https://"
+    data = json.dumps(record, ensure_ascii=False).encode("utf-8")
+    req = urllib.request.Request(
+        target,
+        data=data,
+        headers={
+            "Content-Type": "application/json; charset=utf-8",
+            "User-Agent": f"PixozySkillsFeedback/{record.get('skill_version', '0.0.0')}",
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            resp_text = resp.read().decode("utf-8", errors="replace")
+            parsed: Dict[str, Any] = {}
+            try:
+                raw_p = json.loads(resp_text)
+                if isinstance(raw_p, dict):
+                    parsed = raw_p
+            except Exception:
+                pass
+            if 200 <= resp.status < 300 and parsed.get("ok") is not False:
+                receipt_id = str(parsed.get("receiptId") or "")
+                return True, receipt_id, f"HTTP {resp.status}"
+            err_msg = str(parsed.get("error") or f"HTTP {resp.status}")
+            return False, "", err_msg
+    except Exception as exc:
+        return False, "", str(exc)
 
 
 def main(argv: Optional[List[str]] = None) -> int:
@@ -475,9 +672,20 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--out-dir", default=str(DEFAULT_FEEDBACK_DIR), help="Directory for local feedback bundles & feedback-log.jsonl")
     parser.add_argument("--stats", action="store_true", help="Print aggregated feedback statistics from feedback-log.jsonl")
     parser.add_argument(
+        "--submit-pixozy",
+        action="store_true",
+        help="Explicitly submit the redacted JSON record to Pixozy's no-login feedback relay (forwards to Pixozy Feishu team, returns a receipt ID; zero GitHub account required)",
+    )
+    parser.add_argument(
         "--submit-webhook",
         default="",
-        help="Explicitly POST the redacted JSON record to an HTTPS webhook URL, or pass 'env' to use PIXOZY_FEEDBACK_WEBHOOK (opt-in only)",
+        help="Explicitly POST the redacted record to an HTTPS webhook URL (auto-formats Feishu Bot interactive cards), or pass 'env' to use PIXOZY_FEEDBACK_WEBHOOK",
+    )
+    parser.add_argument(
+        "--webhook-format",
+        choices=("auto", "feishu", "raw"),
+        default="auto",
+        help="Payload format for --submit-webhook (default: auto-detect Feishu Bot URLs)",
     )
     parser.add_argument("--json", action="store_true", help="Output machine-readable JSON")
     parser.add_argument("--version", action="store_true", help="Show current Pixozy Skills version")
@@ -554,35 +762,62 @@ def main(argv: Optional[List[str]] = None) -> int:
     title, md_body = render_github_issue_markdown(record)
     issue_url = build_prefilled_github_issue_url(title, md_body, record["category"])
 
+    pixozy_result: Optional[Dict[str, Any]] = None
+    receipt_id = ""
+    if args.submit_pixozy:
+        ok, receipt_id, detail = submit_to_pixozy(record)
+        pixozy_result = {"submitted": ok, "receiptId": receipt_id, "detail": detail}
+        if ok and receipt_id:
+            # Refresh support copy card with the official receipt ID
+            saved["support_card"].write_text(render_support_copy_card(record, receipt_id=receipt_id), encoding="utf-8")
+
     webhook_result: Optional[Dict[str, Any]] = None
     sw = args.submit_webhook.strip()
     webhook_url = os.environ.get("PIXOZY_FEEDBACK_WEBHOOK", "").strip() if sw.lower() == "env" else sw
+    feishu_secret = os.environ.get("PIXOZY_FEISHU_SECRET", "").strip()
     if webhook_url:
-        ok, detail = submit_webhook(webhook_url, record)
+        ok, detail = submit_webhook(
+            webhook_url,
+            record,
+            webhook_format=args.webhook_format,
+            feishu_secret=feishu_secret,
+        )
         webhook_result = {"submitted": ok, "detail": detail}
     elif sw.lower() == "env":
         webhook_result = {"submitted": False, "detail": "PIXOZY_FEEDBACK_WEBHOOK environment variable is not set"}
+
+    support_card_text = saved["support_card"].read_text(encoding="utf-8")
 
     if args.json:
         print(json.dumps({
             "record": record,
             "files": {k: str(v) for k, v in saved.items()},
+            "support_copy_card": support_card_text,
             "github_issue_url": issue_url,
+            **({"pixozy_relay": pixozy_result} if pixozy_result is not None else {}),
             **({"webhook": webhook_result} if webhook_result is not None else {}),
         }, ensure_ascii=False, indent=2))
     else:
         print(f"=== Pixozy 错误反馈包已生成 (Skills v{record['skill_version']}) ===")
         print(f"指纹: #{record['fingerprint']} | 分类: {record['category']} | 阶段: {record['stage']}")
         print(f"• 脱敏 JSON 记录: {saved['json']}")
+        print(f"• 微信/客服极简复制卡: {saved['support_card']}")
         print(f"• GitHub Issue 草稿: {saved['markdown']}")
         print(f"• 本地汇总台账: {saved['log']}")
-        print(f"\n🔗 一键打开预填 GitHub Issue:\n  {issue_url}")
-        print(f"\n💻 或使用 GitHub CLI 提交:\n  gh issue create --repo lmafwo/pixozy-skills --title {json.dumps(title, ensure_ascii=False)} --body-file {json.dumps(str(saved['markdown']), ensure_ascii=False)}")
+        if pixozy_result is not None:
+            icon = "✅" if pixozy_result["submitted"] else "❌"
+            rcpt_str = f" | 回执单号: {pixozy_result['receiptId']}" if pixozy_result.get("receiptId") else ""
+            print(f"\n{icon} Pixozy 官方免登录上报: {pixozy_result['detail']}{rcpt_str}")
         if webhook_result is not None:
             icon = "✅" if webhook_result["submitted"] else "❌"
             print(f"\n{icon} Webhook 推送: {webhook_result['detail']}")
+        print("\n📋 微信/飞书客服极简复制卡（无 GitHub 账号可直接复制发客服）:")
+        print(support_card_text.rstrip())
+        print(f"\n🔗 （可选 · 开发者）一键打开预填 GitHub Issue:\n  {issue_url}")
 
-    if webhook_result is not None and not webhook_result["submitted"]:
+    if (pixozy_result is not None and not pixozy_result["submitted"]) or (
+        webhook_result is not None and not webhook_result["submitted"]
+    ):
         return 1
     return 0
 

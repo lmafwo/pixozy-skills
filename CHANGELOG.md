@@ -2,6 +2,14 @@
 
 All notable changes to `pixozy-skills` will be documented in this file.
 
+## [2.2.0] - 2026-12-23
+
+### Added
+- **No-GitHub-Account Pixozy Official Feedback Relay & Native Feishu Bot Support (`scripts/collect_pixozy_feedback.py`)**:
+  - Added `--submit-pixozy` to submit privacy-redacted feedback JSON directly to Pixozy's public relay (`https://app.getpixozy.com/api/public/skills-feedback`, overridable via `PIXOZY_FEEDBACK_ENDPOINT`), forwarding formatted cards to Pixozy's Feishu engineering group and returning a receipt ID (`FB-YYYYMMDD-XXXXXX`) with zero GitHub account required.
+  - Added native **Feishu Bot interactive card formatting** (`build_feishu_card_payload`, auto-detected for `open.feishu.cn` / `open.larksuite.com` webhook URLs + `--webhook-format auto|feishu|raw`), Feishu JSON response error-code verification (`code != 0`), and optional `PIXOZY_FEISHU_SECRET` HMAC-SHA256 signing.
+  - Added compact **8-line WeChat / Feishu customer-support copy card** (`support-copy-card.txt` + CLI printout) so merchants without GitHub can copy-paste anonymized diagnostics directly to customer support.
+
 ## [2.1.0] - 2026-12-23
 
 ### Added

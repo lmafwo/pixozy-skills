@@ -1,7 +1,7 @@
 ---
 name: pixozy-pod-model-builder
 metadata:
-  version: "2.1.0"
+  version: "2.2.0"
   repository: "https://github.com/lmafwo/pixozy-skills"
 description: >-
   Official Pixozy AI Model Builder, Diagnostics & Auto-Fix Assistant. Design,
@@ -18,7 +18,7 @@ description: >-
   jewelry chains, paid add-on fees & quantities, curved text, calendars, and maps.
 ---
 
-# Pixozy POD Model Builder & Diagnostics Assistant (`v2.1.0`)
+# Pixozy POD Model Builder & Diagnostics Assistant (`v2.2.0`)
 
 Create, diagnose, repair, validate, and package **Pixozy-compatible customization model ZIPs** that merchants can drag directly into Pixozy Admin (`Artworks → Import`, password left blank) and publish on **Shopify, Shopline, and Shoplazza**.
 
@@ -26,7 +26,7 @@ Create, diagnose, repair, validate, and package **Pixozy-compatible customizatio
 
 > **Version, Update & Error Feedback Loop**:
 > - Whenever you finish diagnosing or building a model — or encounter an unfamiliar Pixozy schema field — run `python3 scripts/diagnose_and_fix_pixozy_zip.py --check-update` and remind the user to update `pixozy-skills` when a newer release exists on https://github.com/lmafwo/pixozy-skills.
-> - Whenever a real-world export/import/preview/production defect OR a Skills validator false-positive/rule-gap occurs, run `python3 scripts/collect_pixozy_feedback.py --zip <file.zip> --category <cat> --summary "<short summary>"` to generate a **privacy-redacted JSON record + GitHub Issue draft + pre-filled submission URL** and log it to `~/.pixozy-skills/feedback/feedback-log.jsonl` (`--stats` aggregates recurring bugs for continuous optimization; zero silent telemetry).
+> - Whenever a real-world export/import/preview/production defect OR a Skills validator false-positive/rule-gap occurs, ask the user and run `python3 scripts/collect_pixozy_feedback.py --zip <file.zip> --category <cat> --summary "<short summary>" --submit-pixozy` to send a **privacy-redacted report straight to Pixozy's no-login Feishu relay** (returns a receipt ID, zero GitHub account needed) AND emit a **WeChat/Feishu support copy card** + local `~/.pixozy-skills/feedback/feedback-log.jsonl` (`--stats` aggregates recurring bugs; zero silent telemetry).
 
 ## Two Core Workflows
 

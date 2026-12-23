@@ -756,7 +756,7 @@ class TestPixozySkillScripts(unittest.TestCase):
         sys.path.insert(0, str(launch_scripts))
         from validate_store_csv import read_skill_version as launch_ver, validate_store_csv
 
-        self.assertEqual(launch_ver(), "2.1.0")
+        self.assertEqual(launch_ver(), "2.2.0")
 
         with tempfile.TemporaryDirectory() as tmp:
             t = Path(tmp)
@@ -1508,6 +1508,82 @@ class TestPixozySkillScripts(unittest.TestCase):
             self.assertEqual(errs, [], errs)
             self.assertFalse(any("Text ghosting conflict" in w for w in warns), warns)
             self.assertFalse(any("Duplicate visible unconditional" in w for w in warns), warns)
+
+    def test_feedback_pixozy_relay_feishu_card_and_support_copy_card(self):
+        """Regression for v2.2.0: --submit-pixozy receipt flow, native Feishu interactive card + HMAC sign + error code check, and WeChat copy card."""
+        import io
+        from unittest.mock import patch
+        from collect_pixozy_feedback import (
+            build_feedback_record,
+            build_feishu_card_payload,
+            render_support_copy_card,
+            sign_feishu_webhook,
+            submit_to_pixozy,
+            submit_webhook,
+        )
+
+        rec = build_feedback_record(
+            category="export-bug",
+            summary_text="积木姓名牌颜色不联动",
+            source_platform="Gossby",
+            target_platform="Shoplazza",
+            collector_version="0.2.87",
+            stage="3-tools-zip",
+            actual="切换 Blue 无变化",
+            expected="切换 Blue 显示蓝色底板",
+        )
+
+        # 1. Native Feishu interactive card + HMAC-SHA256 signing
+        card = build_feishu_card_payload(rec, receipt_id="FB-20261223-AABBCC", feishu_secret="my-secret", now_ts=1766460000)
+        self.assertEqual(card["msg_type"], "interactive")
+        self.assertEqual(card["card"]["header"]["template"], "red")
+        self.assertIn("FB-20261223-AABBCC", card["card"]["header"]["title"]["content"])
+        self.assertEqual(card["timestamp"], "1766460000")
+        self.assertEqual(card["sign"], sign_feishu_webhook("1766460000", "my-secret"))
+
+        # 2. WeChat / Feishu compact copy card
+        copy_card = render_support_copy_card(rec, receipt_id="FB-20261223-AABBCC")
+        self.assertIn("FB-20261223-AABBCC", copy_card)
+        self.assertIn("Gossby → Shoplazza", copy_card)
+        self.assertIn("积木姓名牌颜色不联动", copy_card)
+
+        class _FakeResp:
+            def __init__(self, status: int, body: str):
+                self.status = status
+                self._body = body.encode("utf-8")
+
+            def read(self):
+                return self._body
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        # 3. submit_webhook auto-detects Feishu URL and catches HTTP 200 with Feishu code != 0
+        feishu_url = "https://open.feishu.cn/open-apis/bot/v2/hook/11111111-2222-3333-4444-555555555555"
+        sent_bodies = []
+
+        def _fake_feishu_err(req, timeout=None):
+            sent_bodies.append(json.loads(req.data.decode("utf-8")))
+            return _FakeResp(200, json.dumps({"code": 19021, "msg": "sign match fail"}))
+
+        with patch("urllib.request.urlopen", side_effect=_fake_feishu_err):
+            ok, detail = submit_webhook(feishu_url, rec)
+        self.assertFalse(ok)
+        self.assertIn("19021", detail)
+        self.assertEqual(sent_bodies[0]["msg_type"], "interactive")
+
+        # 4. submit_to_pixozy returns parsed receiptId
+        def _fake_pixozy_ok(req, timeout=None):
+            return _FakeResp(201, json.dumps({"ok": True, "receiptId": "FB-20261223-99EEFF", "delivered": "feishu"}))
+
+        with patch("urllib.request.urlopen", side_effect=_fake_pixozy_ok):
+            ok_p, rcpt, detail_p = submit_to_pixozy(rec, endpoint="https://app.getpixozy.com/api/public/skills-feedback")
+        self.assertTrue(ok_p)
+        self.assertEqual(rcpt, "FB-20261223-99EEFF")
+        self.assertIn("201", detail_p)
 
 
 if __name__ == "__main__":
