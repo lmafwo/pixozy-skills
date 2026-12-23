@@ -1,7 +1,7 @@
 ---
 name: pixozy-pod-model-builder
 metadata:
-  version: "2.0.0"
+  version: "2.1.0"
   repository: "https://github.com/lmafwo/pixozy-skills"
 description: >-
   Official Pixozy AI Model Builder, Diagnostics & Auto-Fix Assistant. Design,
@@ -18,19 +18,21 @@ description: >-
   jewelry chains, paid add-on fees & quantities, curved text, calendars, and maps.
 ---
 
-# Pixozy POD Model Builder & Diagnostics Assistant (`v2.0.0`)
+# Pixozy POD Model Builder & Diagnostics Assistant (`v2.1.0`)
 
 Create, diagnose, repair, validate, and package **Pixozy-compatible customization model ZIPs** that merchants can drag directly into Pixozy Admin (`Artworks → Import`, password left blank) and publish on **Shopify, Shopline, and Shoplazza**.
 
 > **Companion Launch Skill**: When the merchant also needs to take a **reference product URL → generate & validate a Shopify/Shoplazza/Shopline CSV → control Chrome to import & polish price/variants/copy/images → configure Pixozy Campaign (`营销活动`) print areas → run side-by-side visual QA against the reference URL**, pair this skill with **`pixozy-storefront-launch-qa`** (`../pixozy-storefront-launch-qa/SKILL.md`).
 
-> **Version & Update Reminder**: Whenever you finish diagnosing or building a model — or if you encounter an unfamiliar Pixozy schema field — run `python3 scripts/diagnose_and_fix_pixozy_zip.py --check-update` (or note your current `VERSION`) and remind the user to update `pixozy-skills` when a newer release exists on https://github.com/lmafwo/pixozy-skills.
+> **Version, Update & Error Feedback Loop**:
+> - Whenever you finish diagnosing or building a model — or encounter an unfamiliar Pixozy schema field — run `python3 scripts/diagnose_and_fix_pixozy_zip.py --check-update` and remind the user to update `pixozy-skills` when a newer release exists on https://github.com/lmafwo/pixozy-skills.
+> - Whenever a real-world export/import/preview/production defect OR a Skills validator false-positive/rule-gap occurs, run `python3 scripts/collect_pixozy_feedback.py --zip <file.zip> --category <cat> --summary "<short summary>"` to generate a **privacy-redacted JSON record + GitHub Issue draft + pre-filled submission URL** and log it to `~/.pixozy-skills/feedback/feedback-log.jsonl` (`--stats` aggregates recurring bugs for continuous optimization; zero silent telemetry).
 
 ## Two Core Workflows
 
 1. **Workflow A — Build a New POD Model ZIP from Scratch / Reference** (Steps 1–5 below).
 2. **Workflow B — Diagnose & Auto-Fix an Existing Pixozy ZIP** (Admin-exported `artwork.json` OR AI-generated `info.txt`):
-   - Run `python3 scripts/diagnose_and_fix_pixozy_zip.py <input.zip>` to inspect templates/layers, hidden-control mismatches (e.g., an `option` layer accidentally hiding `"image"` instead of `"option"` so `Template` leaks onto the storefront), redundant single-option fields, external font risks, preview-vs-production consistency, and the exact **Buyer Storefront View Simulation**.
+   - Run `python3 scripts/diagnose_and_fix_pixozy_zip.py <input.zip>` to inspect templates/layers, print the **Export Compatibility & Risk Assessment (`READY` / `NEEDS_REVIEW` / `BLOCKED`)**, catch hidden-control mismatches (`Template` leak), exposed internal/variant-mapping fields (`Size (map theo variant)`, `Name Size (...)`), duplicate buyer inputs, broken `dependsOnLayerId` / unwired color options, simultaneous overlapping text layers (text ghosting) & lost strokes (`strokeWidth: 0`), contradictory multi-variant `Size` defaults, external font risks, preview-vs-production consistency, and simulate the exact **Buyer Storefront View**.
    - Run `python3 scripts/diagnose_and_fix_pixozy_zip.py <input.zip> --fix --out <fixed.zip>` to non-destructively generate a repaired, import-ready ZIP while preserving original files, default values, conditions, and production settings.
    - Details in [`references/07-diagnostics-autofix-and-export.md`](./references/07-diagnostics-autofix-and-export.md).
 

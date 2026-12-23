@@ -756,7 +756,7 @@ class TestPixozySkillScripts(unittest.TestCase):
         sys.path.insert(0, str(launch_scripts))
         from validate_store_csv import read_skill_version as launch_ver, validate_store_csv
 
-        self.assertEqual(launch_ver(), "2.0.0")
+        self.assertEqual(launch_ver(), "2.1.0")
 
         with tempfile.TemporaryDirectory() as tmp:
             t = Path(tmp)
@@ -864,6 +864,650 @@ class TestPixozySkillScripts(unittest.TestCase):
             self.assertTrue(any("Image Position ('2') provided without Image Src" in e for e in errors), errors)
             self.assertTrue(any("extra overflow column(s)" in e for e in errors), errors)
             self.assertTrue(any("insecure http:// or local image src" in w for w in warnings), warnings)
+
+    def test_catches_gossby_export_bugs_1_to_4_and_compatibility_report(self):
+        """Regression for v2.1.0: Gossby Building Block Name Sign Bugs 1-4 + Compatibility Risk Summary."""
+        import io
+        from contextlib import redirect_stdout
+        from diagnose_and_fix_pixozy_zip import main as diagnose_main
+
+        doc = {
+            "type": "pixozy_artwork_template_export",
+            "version": 1,
+            "artwork": {
+                "id": "art-brick",
+                "name": "Personalized Building Block Name Sign",
+                "width": 1000,
+                "high": 1000,
+                "style": "PNG-RGB",
+                "templates": [
+                    {
+                        "id": 1,
+                        "tid": 1,
+                        "name": "Default",
+                        "layers": [
+                            # Bug 1 & Bug 4: Exposed internal variant-mapping option defaulting to Large
+                            {
+                                "id": 1001,
+                                "layer_id": 1001,
+                                "index_layer": 7,
+                                "visible": True,
+                                "title": "Size (map theo variant)",
+                                "type": "option",
+                                "tools": {"type": "option", "left": 0, "top": 0, "width": 0, "height": 0},
+                                "property": {
+                                    "base_option": {
+                                        "text": "Size (map theo variant)",
+                                        "requiredOn": True,
+                                        "priceOn": False,
+                                        "category": {
+                                            "valueDefault": 10013,
+                                            "apidata": [
+                                                {"id": 10011, "name": "Small"},
+                                                {"id": 10012, "name": "Medium"},
+                                                {"id": 10013, "name": "Large"},
+                                            ],
+                                        },
+                                    },
+                                },
+                            },
+                            # Bug 1 & Bug 4: Exposed internal option defaulting to Small (contradicts 1001!)
+                            {
+                                "id": 1002,
+                                "layer_id": 1002,
+                                "index_layer": 6,
+                                "visible": True,
+                                "title": "Name Size (white)",
+                                "type": "option",
+                                "tools": {"type": "option", "left": 0, "top": 0, "width": 0, "height": 0},
+                                "property": {
+                                    "base_option": {
+                                        "text": "Name Size (white)",
+                                        "requiredOn": False,
+                                        "priceOn": False,
+                                        "category": {
+                                            "valueDefault": 10021,
+                                            "apidata": [
+                                                {"id": 10021, "name": "Small"},
+                                                {"id": 10022, "name": "Large"},
+                                            ],
+                                        },
+                                    },
+                                },
+                            },
+                            # Bug 2: Unwired Print Color option (never referenced by any condition/binding)
+                            {
+                                "id": 1003,
+                                "layer_id": 1003,
+                                "index_layer": 5,
+                                "visible": True,
+                                "title": "Print Color",
+                                "type": "option",
+                                "tools": {"type": "option", "left": 0, "top": 0, "width": 0, "height": 0},
+                                "property": {
+                                    "base_option": {
+                                        "text": "Print Color",
+                                        "requiredOn": True,
+                                        "priceOn": False,
+                                        "category": {
+                                            "valueDefault": 10031,
+                                            "apidata": [
+                                                {"id": 10031, "name": "Red"},
+                                                {"id": 10032, "name": "Blue"},
+                                                {"id": 10033, "name": "Pink"},
+                                            ],
+                                        },
+                                    },
+                                },
+                            },
+                            # Bug 3: Two overlapping Blue text layers with IDENTICAL condition signature + lost stroke!
+                            {
+                                "id": 1011,
+                                "layer_id": 1011,
+                                "index_layer": 4,
+                                "visible": True,
+                                "title": "Name Size (Blue) - Small",
+                                "type": "text",
+                                "tools": {
+                                    "type": "text",
+                                    "left": 200,
+                                    "top": 400,
+                                    "width": 600,
+                                    "height": 140,
+                                    "text": "LUCAS",
+                                    "fill": "#f2f0f2",
+                                    "stroke": "#000000",
+                                    "strokeWidth": 0,
+                                },
+                                "property": {
+                                    "base_text": {"renderToCanvas": True, "previewShow": True},
+                                    "individuation_text": {"title": "Front Name", "option": 1},
+                                },
+                            },
+                            {
+                                "id": 1012,
+                                "layer_id": 1012,
+                                "index_layer": 3,
+                                "visible": True,
+                                "title": "Name Size (Blue) - Large",
+                                "type": "text",
+                                "tools": {
+                                    "type": "text",
+                                    "left": 205,
+                                    "top": 402,
+                                    "width": 590,
+                                    "height": 138,
+                                    "text": "LUCAS",
+                                    "fill": "#f2f0f2",
+                                },
+                                "property": {
+                                    "base_text": {"renderToCanvas": True, "previewShow": True},
+                                    "individuation_text": {"title": "Front Name", "option": 1},
+                                },
+                            },
+                            # Bug 1: Duplicate visible unconditional Front Name buyer inputs
+                            {
+                                "id": 1013,
+                                "layer_id": 1013,
+                                "index_layer": 2,
+                                "visible": True,
+                                "title": "Front Name",
+                                "type": "text",
+                                "tools": {"type": "text", "left": 200, "top": 100, "width": 400, "height": 80, "text": "LUCAS"},
+                                "property": {
+                                    "base_text": {"renderToCanvas": True, "previewShow": True},
+                                    "individuation_text": {"title": "Front Name", "option": 1},
+                                },
+                            },
+                            {
+                                "id": 1014,
+                                "layer_id": 1014,
+                                "index_layer": 1,
+                                "visible": True,
+                                "title": "Front Name",
+                                "type": "text",
+                                "tools": {"type": "text", "left": 200, "top": 750, "width": 400, "height": 80, "text": "LUCAS"},
+                                "property": {
+                                    "base_text": {"renderToCanvas": True, "previewShow": True},
+                                    "individuation_text": {"title": "Front Name", "option": 1},
+                                },
+                            },
+                        ],
+                    }
+                ],
+            },
+            "pixozy": {
+                "id": "art-brick",
+                "name": "Personalized Building Block Name Sign",
+                "status": "active",
+                "schema": {
+                    "version": 1,
+                    "name": "Personalized Building Block Name Sign",
+                    "mockup": {"url": "https://assets.getpixozy.com/brick.png", "width": 1000, "height": 1000},
+                    "printArea": {"x": 0, "y": 0, "width": 1000, "height": 1000},
+                    "layers": [
+                        {"id": "1001", "type": "option", "label": "Size (map theo variant)"},
+                        {"id": "1002", "type": "option", "label": "Name Size (white)"},
+                        {"id": "1003", "type": "option", "label": "Print Color"},
+                        {
+                            "id": "1011",
+                            "type": "text",
+                            "label": "Name Size (Blue) - Small",
+                            "condition": {
+                                "logic": "all",
+                                "rules": [
+                                    {"dependsOnLayerId": "1002", "values": ["10021"]},
+                                    {"dependsOnLayerId": "9999", "values": ["1"]},  # Bug 2: missing layer
+                                ],
+                            },
+                        },
+                        {
+                            "id": "1012",
+                            "type": "text",
+                            "label": "Name Size (Blue) - Large",
+                            "condition": {
+                                "logic": "all",
+                                "rules": [
+                                    {"dependsOnLayerId": "1002", "values": ["10021"]},
+                                    {"dependsOnLayerId": "9999", "values": ["1"]},  # identical -> Bug 3 ghosting!
+                                ],
+                            },
+                        },
+                        {
+                            "id": "1013",
+                            "type": "text",
+                            "label": "Front Name",
+                            "condition": {
+                                "logic": "all",
+                                "rules": [{"dependsOnLayerId": "1002", "values": ["88888"]}],  # Bug 2: invalid option id
+                            },
+                        },
+                        {"id": "1014", "type": "text", "label": "Front Name"},
+                    ],
+                },
+            },
+        }
+        # Make 1013 unconditional too by putting invalid option id on 1012 instead, keeping 1013 & 1014 unconditional duplicates
+        doc["pixozy"]["schema"]["layers"][4]["condition"]["rules"].append({"dependsOnLayerId": "1002", "values": ["88888"]})
+        doc["pixozy"]["schema"]["layers"][3]["condition"]["rules"].append({"dependsOnLayerId": "1002", "values": ["88888"]})
+        del doc["pixozy"]["schema"]["layers"][5]["condition"]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            zp = Path(tmp) / "gossby-brick.zip"
+            with zipfile.ZipFile(zp, "w") as zf:
+                zf.writestr("artwork.json", json.dumps(doc))
+
+            errors, warnings, summary = validate_zip(zp)
+            # Bug 1 checks
+            self.assertTrue(any("internal/variant-mapping control" in w for w in warnings), warnings)
+            self.assertTrue(any("Duplicate visible unconditional text input 'front name'" in w for w in warnings), warnings)
+            # Bug 2 checks
+            self.assertTrue(any("dependsOnLayerId '9999' does not match" in e for e in errors), errors)
+            self.assertTrue(any("value '88888' not found in option layer 1002" in e for e in errors), errors)
+            self.assertTrue(any("Print Color" in w and "not referenced by any condition" in w for w in warnings), warnings)
+            # Bug 3 checks
+            self.assertTrue(any("Text ghosting conflict" in w for w in warnings), warnings)
+            self.assertTrue(any("strokeWidth=0" in w and "outer stroke/border will NOT render" in w for w in warnings), warnings)
+            # Bug 4 check
+            self.assertTrue(any("Multi-variant size default mismatch" in w for w in warnings), warnings)
+
+            # Compatibility summary check
+            compat = summary.get("compatibility")
+            self.assertIsInstance(compat, dict)
+            self.assertEqual(compat["status"], "BLOCKED")
+            self.assertFalse(compat["production_ready"])
+            self.assertIn("conditions", compat["detected_components"])
+            rc = compat["risk_counts"]
+            self.assertGreaterEqual(rc["internal_control_leaks"], 2)
+            self.assertGreaterEqual(rc["unwired_visual_options"], 2)
+            self.assertGreaterEqual(rc["text_ghosting_conflicts"], 1)
+            self.assertGreaterEqual(rc["lost_stroke_or_invisible_text"], 1)
+            self.assertEqual(rc["size_default_mismatches"], 1)
+
+            # Confirm diagnose CLI renders compatibility summary cleanly
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc_code = diagnose_main([str(zp)])
+            self.assertEqual(rc_code, 1)
+            out_txt = buf.getvalue()
+            self.assertIn("导出兼容性与风险评估", out_txt)
+            self.assertIn("BLOCKED", out_txt)
+            self.assertIn("文字重影/同位重叠冲突=1", out_txt)
+            self.assertIn("多规格 Size 默认值冲突=1", out_txt)
+
+    def test_deep_review_no_false_positives_and_edge_cases(self):
+        """Deep review regressions: negate/textLength no ghosting FP, paintBindings no unwired FP, static text no dup FP, string default ID, canonical schema compat."""
+        doc = {
+            "type": "pixozy_artwork_template_export",
+            "version": 1,
+            "artwork": {
+                "id": "art-clean-adv",
+                "name": "Advanced Keychain & Paint Binding",
+                "width": 1000,
+                "high": 1000,
+                "style": "PNG-RGB",
+                "templates": [
+                    {
+                        "id": 1,
+                        "tid": 1,
+                        "name": "Default",
+                        "layers": [
+                            # Color option wired ONLY via pixozy.schema text paintBindings -> must NOT false-alarm unwired!
+                            {
+                                "id": 2001,
+                                "layer_id": 2001,
+                                "index_layer": 6,
+                                "visible": True,
+                                "title": "Print Color",
+                                "type": "option",
+                                "tools": {"type": "option", "left": 0, "top": 0, "width": 0, "height": 0},
+                                "property": {
+                                    "base_option": {
+                                        "text": "Print Color",
+                                        "category": {
+                                            "valueDefault": 20011,
+                                            "apidata": [
+                                                {"id": 20011, "name": "Red"},
+                                                {"id": 20012, "name": "Blue"},
+                                            ],
+                                        },
+                                    }
+                                },
+                            },
+                            # Two overlapping text layers separated by textLength (1..4 vs 5..8) -> NOT ghosting!
+                            {
+                                "id": 2002,
+                                "layer_id": 2002,
+                                "index_layer": 5,
+                                "visible": True,
+                                "title": "Name Short",
+                                "type": "text",
+                                "tools": {"type": "text", "left": 200, "top": 400, "width": 600, "height": 140, "text": "EMMA"},
+                                "property": {
+                                    "base_text": {"renderToCanvas": True, "previewShow": True},
+                                    "individuation_text": {"title": "Name", "option": 1},
+                                },
+                            },
+                            {
+                                "id": 2003,
+                                "layer_id": 2003,
+                                "index_layer": 4,
+                                "visible": True,
+                                "title": "Name Long",
+                                "type": "text",
+                                "tools": {"type": "text", "left": 200, "top": 400, "width": 600, "height": 140, "text": "BENJAMIN"},
+                                "property": {
+                                    "base_text": {"renderToCanvas": True, "previewShow": True},
+                                    "individuation_text": {"title": "Name", "option": 1},
+                                },
+                            },
+                            # Two overlapping text layers separated by negate=False vs negate=True -> NOT ghosting!
+                            {
+                                "id": 2004,
+                                "layer_id": 2004,
+                                "index_layer": 3,
+                                "visible": True,
+                                "title": "Red Badge",
+                                "type": "text",
+                                "tools": {"type": "text", "left": 200, "top": 700, "width": 400, "height": 100, "text": "RED"},
+                                "property": {
+                                    "base_text": {"renderToCanvas": True, "previewShow": True},
+                                    "individuation_text": {"title": "Badge", "option": 0},
+                                },
+                            },
+                            {
+                                "id": 2005,
+                                "layer_id": 2005,
+                                "index_layer": 2,
+                                "visible": True,
+                                "title": "Other Badge",
+                                "type": "text",
+                                "tools": {"type": "text", "left": 200, "top": 700, "width": 400, "height": 100, "text": "OTHER"},
+                                "property": {
+                                    "base_text": {"renderToCanvas": True, "previewShow": True},
+                                    "individuation_text": {"title": "Badge", "option": 0},
+                                },
+                            },
+                            # Two static decorative labels (option: 0) with identical title at different positions -> NOT duplicate buyer input!
+                            {
+                                "id": 2006,
+                                "layer_id": 2006,
+                                "index_layer": 1,
+                                "visible": True,
+                                "title": "Static Note",
+                                "type": "text",
+                                "tools": {"type": "text", "left": 50, "top": 50, "width": 200, "height": 40, "text": "EST 2026"},
+                                "property": {
+                                    "base_text": {"renderToCanvas": True, "previewShow": True},
+                                    "individuation_text": {"title": "Static Note", "option": 0},
+                                },
+                            },
+                            {
+                                "id": 2007,
+                                "layer_id": 2007,
+                                "index_layer": 0,
+                                "visible": True,
+                                "title": "Static Note",
+                                "type": "text",
+                                "tools": {"type": "text", "left": 50, "top": 900, "width": 200, "height": 40, "text": "HANDMADE"},
+                                "property": {
+                                    "base_text": {"renderToCanvas": True, "previewShow": True},
+                                    "individuation_text": {"title": "Static Note", "option": 0},
+                                },
+                            },
+                        ],
+                    }
+                ],
+            },
+            "pixozy": {
+                "id": "art-clean-adv",
+                "name": "Advanced Keychain & Paint Binding",
+                "schema": {
+                    "version": 1,
+                    "name": "Advanced Keychain & Paint Binding",
+                    "mockup": {"url": "https://assets.getpixozy.com/m.png", "width": 1000, "height": 1000},
+                    "printArea": {"x": 0, "y": 0, "width": 1000, "height": 1000},
+                    "layers": [
+                        {"id": "2001", "type": "option", "label": "Print Color"},
+                        {
+                            "id": "2002",
+                            "type": "text",
+                            "label": "Name Short",
+                            "condition": {"rules": [{"dependsOnLayerId": "2002", "values": [], "textLength": {"min": 1, "max": 4}}]},
+                            "config": {"text": {"paintBindings": [{"sourceLayerId": "2001", "slot": "fill", "colors": ["#ff0000", "#0000ff"]}]}},
+                        },
+                        {
+                            "id": "2003",
+                            "type": "text",
+                            "label": "Name Long",
+                            "condition": {"rules": [{"dependsOnLayerId": "2002", "values": [], "textLength": {"min": 5, "max": 8}}]},
+                        },
+                        {
+                            "id": "2004",
+                            "type": "text",
+                            "label": "Red Badge",
+                            "condition": {"rules": [{"dependsOnLayerId": "2001", "values": ["20011"], "negate": False}]},
+                        },
+                        {
+                            "id": "2005",
+                            "type": "text",
+                            "label": "Other Badge",
+                            "condition": {"rules": [{"dependsOnLayerId": "2001", "values": ["20011"], "negate": True}]},
+                        },
+                        {"id": "2006", "type": "text", "label": "Static Note"},
+                        {"id": "2007", "type": "text", "label": "Static Note"},
+                    ],
+                },
+            },
+        }
+        # Point 2002's textLength condition at a real separate layer 2006 or keep 2002 unconditional?
+        # Use a dedicated root input layer 2001? Better: make 2002 & 2003 depend on 2006 (avoiding self-dependency error)
+        doc["pixozy"]["schema"]["layers"][1]["condition"]["rules"][0]["dependsOnLayerId"] = "2006"
+        doc["pixozy"]["schema"]["layers"][2]["condition"]["rules"][0]["dependsOnLayerId"] = "2006"
+
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            zp = t / "clean-adv.zip"
+            with zipfile.ZipFile(zp, "w") as zf:
+                zf.writestr("artwork.json", json.dumps(doc))
+            errors, warnings, summary = validate_zip(zp)
+            self.assertEqual(errors, [], errors)
+            self.assertEqual(warnings, [], f"Unexpected false-positive warnings: {warnings}")
+            self.assertEqual(summary["compatibility"]["status"], "READY")
+
+            # Standalone canonical_pixozy_schema must also emit compatibility summary & catch bad dependsOnLayerId
+            schema_zip = t / "canonical-only.zip"
+            canon_doc = {
+                "version": 1,
+                "name": "Standalone Schema",
+                "mockup": {"url": "https://assets.getpixozy.com/m.png", "width": 800, "height": 800},
+                "layers": [
+                    {"id": "1", "type": "option", "label": "Color", "hiddenControls": ["image"]},
+                    {"id": "2", "type": "text", "label": "Name", "condition": {"rules": [{"dependsOnLayerId": "999", "values": ["1"]}]}},
+                ],
+            }
+            with zipfile.ZipFile(schema_zip, "w") as zf:
+                zf.writestr("artwork.json", json.dumps(canon_doc))
+            s_errors, _, s_summary = validate_zip(schema_zip)
+            self.assertEqual(s_summary["format"], "canonical_pixozy_schema")
+            self.assertEqual(s_summary["compatibility"]["status"], "BLOCKED")
+            self.assertEqual(s_summary["compatibility"]["risk_counts"]["hidden_control_mismatches"], 1)
+            self.assertTrue(any("dependsOnLayerId '999'" in e for e in s_errors), s_errors)
+
+    def test_feedback_collector_redaction_dedup_and_stats(self):
+        """Verify collect_pixozy_feedback.py redacts secrets/PII, dedups fingerprints, generates Issue draft/URL, and aggregates stats."""
+        from collect_pixozy_feedback import (
+            aggregate_feedback_stats,
+            build_feedback_record,
+            build_prefilled_github_issue_url,
+            redact_text,
+            render_github_issue_markdown,
+            save_feedback_bundle,
+        )
+
+        # 1. Privacy redaction unit test
+        dirty = (
+            "Merchant alice@secretshop.com at https://my-private-brand.myshopify.com/admin?token=abc123 "
+            "using /Users/alice/private/raw.zip with Bearer eyJhbGciOiJIUzI1NiJ9.abcdef123456 and shpat_1234567890abcdef1234"
+        )
+        cleaned = redact_text(dirty)
+        self.assertNotIn("alice@secretshop.com", cleaned)
+        self.assertNotIn("my-private-brand", cleaned)
+        self.assertNotIn("token=abc123", cleaned)
+        self.assertNotIn("/Users/alice", cleaned)
+        self.assertNotIn("eyJhbGci", cleaned)
+        self.assertNotIn("shpat_123456", cleaned)
+        self.assertIn("<redacted-email>", cleaned)
+        self.assertIn("<redacted-shop>", cleaned)
+        self.assertIn("<local-home>", cleaned)
+        self.assertIn("<redacted-secret>", cleaned)
+
+        # 2. End-to-end collection + dedup + stats on a defective Admin export ZIP
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            zpath = t / "blanket.zip"
+            fb_dir = t / "feedback"
+            self._build_admin_export_zip(zpath, hidden_slot="image", img_pool_oob=False, prod_mismatch=False)
+
+            rec1 = build_feedback_record(
+                category="export-bug",
+                summary_text="Template leaked for alice@shop.com on https://demo1.myshoplaza.com",
+                expected="Template should stay hidden",
+                actual="Template appears at /Users/alice/Desktop/test.zip",
+                source_platform="Gossby",
+                target_platform="Shoplazza",
+                collector_version="0.2.87",
+                source_url="https://gossby.com/en-us/product/123?utm_source=secret",
+                stage="3-tools-zip",
+                zip_path=zpath,
+            )
+            saved1 = save_feedback_bundle(rec1, fb_dir)
+            self.assertTrue(saved1["json"].is_file())
+            self.assertTrue(saved1["markdown"].is_file())
+            self.assertTrue(saved1["log"].is_file())
+
+            md_text = saved1["markdown"].read_text(encoding="utf-8")
+            self.assertNotIn("alice@shop.com", md_text)
+            self.assertNotIn("demo1.myshoplaza.com", md_text)
+            self.assertNotIn("/Users/alice", md_text)
+            self.assertNotIn("utm_source=secret", md_text)
+            self.assertIn("hidden_control_mismatches", md_text)
+
+            title, body = render_github_issue_markdown(rec1)
+            url = build_prefilled_github_issue_url(title, body, "export-bug")
+            self.assertTrue(url.startswith("https://github.com/lmafwo/pixozy-skills/issues/new?"))
+
+            # Second identical defect from a different product -> MUST share the same dedup fingerprint!
+            rec2 = build_feedback_record(
+                category="export-bug",
+                summary_text="Another blanket with same Template leak",
+                source_platform="Gossby",
+                target_platform="Shopify",
+                stage="3-tools-zip",
+                zip_path=zpath,
+            )
+            self.assertEqual(rec1["fingerprint"], rec2["fingerprint"])
+            save_feedback_bundle(rec2, fb_dir)
+
+            stats = aggregate_feedback_stats(fb_dir)
+            self.assertEqual(stats["total_records"], 2)
+            self.assertEqual(stats["unique_fingerprints"], 1)
+            self.assertEqual(stats["by_category"]["export-bug"], 2)
+            self.assertEqual(stats["by_source_platform"]["Gossby"], 2)
+            self.assertEqual(stats["top_risks"]["hidden_control_mismatches"], 2)
+            self.assertEqual(stats["top_fingerprints"][0]["count"], 2)
+
+    def test_adversarial_review_fixes_redaction_cli_and_visible_false(self):
+        """Adversarial review regressions: full redaction coverage, missing path exit 2, webhook fail exit 1, no same-second overwrite, MD escaping, visible=False no FP."""
+        import io
+        from contextlib import redirect_stderr, redirect_stdout
+        from collect_pixozy_feedback import main as fb_main, redact_text, render_github_issue_markdown, build_feedback_record
+
+        # 1. Expanded privacy redaction checks
+        r1 = redact_text("https://admin.shopify.com/store/secret-brand-42/products/999?tab=1")
+        self.assertNotIn("secret-brand-42", r1)
+        self.assertNotIn("tab=1", r1)
+        self.assertIn("https://admin.shopify.com/store/<redacted-shop>/products/999?<redacted-query>", r1)
+
+        r2 = redact_text("https://my-brand.shoplazza.com/admin?sig=abc and https://my-brand.shoplineapp.com/admin")
+        self.assertNotIn("my-brand", r2)
+        self.assertNotIn("sig=abc", r2)
+
+        r3 = redact_text("font (https://cdn.example.com/a.ttf?Expires=999&Signature=TOPSECRET) failed")
+        self.assertNotIn("TOPSECRET", r3)
+        self.assertIn("(https://cdn.example.com/a.ttf?<redacted-query>) failed", r3)
+
+        r4 = redact_text("github_pat_11AAAAAA_BBBBBBBBBBBBBBBBBBBB xoxb-1234567890-abcdefg https://alice:supersecret@hook.example.com/x")
+        self.assertNotIn("11AAAAAA", r4)
+        self.assertNotIn("1234567890", r4)
+        self.assertNotIn("alice", r4)
+        self.assertNotIn("supersecret", r4)
+        self.assertIn("https://<redacted-auth>@hook.example.com/x", r4)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            # 2. Non-existent --zip must return exit 2 and NOT pollute feedback-log.jsonl
+            err_buf = io.StringIO()
+            with redirect_stderr(err_buf):
+                rc_missing = fb_main(["--zip", str(t / "nope.zip"), "--summary", "typo", "--out-dir", str(t)])
+            self.assertEqual(rc_missing, 2)
+            self.assertFalse((t / "feedback-log.jsonl").exists())
+
+            # 3. Failed --submit-webhook must return exit 1
+            out_buf = io.StringIO()
+            with redirect_stdout(out_buf):
+                rc_wh = fb_main(["--summary", "wh fail", "--submit-webhook", "http://insecure.example/hook", "--out-dir", str(t / "wh"), "--json"])
+            self.assertEqual(rc_wh, 1)
+
+            # 4. Same-second same-fingerprint bundles must NOT overwrite each other
+            fb_dir = t / "dup"
+            with redirect_stdout(io.StringIO()):
+                rc_a = fb_main(["--summary", "same sec", "--stage-note", "1-source=has | pipe\nline2", "--out-dir", str(fb_dir)])
+                rc_b = fb_main(["--summary", "same sec", "--out-dir", str(fb_dir)])
+            self.assertEqual((rc_a, rc_b), (0, 0))
+            bundle_dirs = [p for p in fb_dir.iterdir() if p.is_dir()]
+            self.assertEqual(len(bundle_dirs), 2)
+
+            # 5. Markdown title single-line & table pipe/newline escaping
+            rec_md = build_feedback_record(
+                category="export-bug",
+                summary_text="Line1\nLine2",
+                stage_notes={"1-source": "has | pipe\nand newline"},
+            )
+            title, body = render_github_issue_markdown(rec_md)
+            self.assertNotIn("\n", title)
+            self.assertIn("| 1. 来源站点 | has \\| pipe and newline |", body)
+
+            # 6. visible: false disabled text layer must NOT trigger text ghosting or duplicate input warnings
+            doc_vis_false = {
+                "name": "Disabled Draft Layer Test",
+                "width": 1000,
+                "high": 1000,
+                "templates": [{
+                    "id": 1,
+                    "tid": 1,
+                    "name": "Default",
+                    "layers": [
+                        {
+                            "id": 1, "index_layer": 2, "visible": True, "title": "Front Name", "type": "text",
+                            "tools": {"type": "text", "left": 200, "top": 400, "width": 500, "height": 120, "text": "LUCAS"},
+                            "property": {"base_text": {"renderToCanvas": True, "previewShow": True}, "individuation_text": {"option": 1}},
+                        },
+                        {
+                            "id": 2, "index_layer": 1, "visible": False, "title": "Front Name", "type": "text",
+                            "tools": {"type": "text", "left": 200, "top": 400, "width": 500, "height": 120, "text": "LUCAS"},
+                            "property": {"base_text": {"renderToCanvas": True, "previewShow": True}, "individuation_text": {"option": 1}},
+                        },
+                    ],
+                }],
+            }
+            zp = t / "vis_false.zip"
+            with zipfile.ZipFile(zp, "w") as zf:
+                zf.writestr("uploads/custom/export/info.txt", json.dumps(doc_vis_false))
+            errs, warns, _ = validate_zip(zp)
+            self.assertEqual(errs, [], errs)
+            self.assertFalse(any("Text ghosting conflict" in w for w in warns), warns)
+            self.assertFalse(any("Duplicate visible unconditional" in w for w in warns), warns)
 
 
 if __name__ == "__main__":

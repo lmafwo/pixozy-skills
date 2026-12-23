@@ -2,6 +2,28 @@
 
 All notable changes to `pixozy-skills` will be documented in this file.
 
+## [2.1.0] - 2026-12-23
+
+### Added
+- **Gossby / Third-Party Export Defect Detectors in `skills/pixozy-pod-model-builder/scripts/validate_pixozy_zip.py`**:
+  - **Bug 1 (Internal Control Leaks & Duplicate Buyer Inputs)**: Flags visible internal/variant-mapping control layers (e.g. `Size (map theo variant)`, `Name Size (Red/Blue/Pink/white)`) and duplicate visible unconditional buyer inputs on the same template.
+  - **Bug 2 (Broken Color/Condition Switching)**: Validates canonical `pixozy.schema.layers[].condition` `dependsOnLayerId` targets and option values, and flags visible multi-choice visual/color option layers not referenced by any condition, color link, or selection binding.
+  - **Bug 3 (Text Ghosting & Lost Outer Stroke)**: Detects overlapping visible text layers sharing an identical condition signature (or both unconditional with the same source/title) that cause doubled/ghosted text rendering, and warns when `stroke` color is set with `strokeWidth <= 0`.
+  - **Bug 4 (Multi-Variant Size Default Mismatch)**: Flags contradictory default sizes across multiple size-option layers on the same template (e.g. `Size (map theo variant)` defaulting to `Large` while `Name Size (white)` defaults to `Small`).
+  - **Structured Export Compatibility & Risk Summary (`summary["compatibility"]`)**: Computes `status` (`READY` / `NEEDS_REVIEW` / `BLOCKED`), `production_ready`, `detected_components`, and `risk_counts`; rendered directly in `scripts/diagnose_and_fix_pixozy_zip.py` reports.
+- **Matrix Regression QA & 4-Stage Bug Triage Playbook (`skills/pixozy-storefront-launch-qa/references/03-export-compatibility-and-bug-triage.md`)**:
+  - Adds the **3×3×4 Size × Color × Text-Length (`A / EMMA / LUCAS / BENJAMIN`) Matrix Regression Protocol** and 8 acceptance criteria.
+  - Adds **Complex Export Checklists** for 3+ level nested conditions / per-character `imageText` / `clipartFrame` designs (e.g. Flexi Name Keychains) and dual-object couple sets (e.g. Split Heart Couple Keychains).
+  - Adds the **4-Stage Root-Cause Attribution Table** (Source Site → Chrome Collector → Pixozy Tools Export ZIP → Pixozy Admin Imported JSON) and a **Privacy-Redacted Bug Report Collection Template** for escalating export/import bugs without leaking store secrets or private assets.
+- **Closed-Loop Error Feedback & Optimization Collector (`skills/pixozy-pod-model-builder/scripts/collect_pixozy_feedback.py` & `.github/ISSUE_TEMPLATE/pixozy-feedback.md`)**:
+  - Zero-dependency, zero-silent-telemetry collector that auto-diagnoses ZIPs/CSVs, scrubs PII/emails/local paths/store subdomains/query tokens/API secrets, computes deterministic dedup fingerprints, emits `feedback-record.json` + `github-issue-draft.md` + pre-filled GitHub Issue URLs, supports explicit opt-in `--submit-webhook`, and aggregates recurring patterns via `--stats`.
+
+### Fixed (Deep Review Hardening)
+- Included `operator`, `negate`, `literalValues`, `textLength`, `textAt`, `grouped`, and `constant` in `_extract_condition_signature` so mutually exclusive rules (e.g. `negate: true` vs `false`, or by-length `textLength` text layers) never trigger false-positive text ghosting warnings.
+- Replaced manual binding lookup with recursive `_collect_layer_references` covering all Pixozy schema bindings (`paintBindings`, `selectionBindings`, `activationBindings`, `filterBindings`, `sharedSourceLayerId`, `medztClipartFrame`, `jewelryChain.mounts`, `wordInput`, etc.) to prevent false-positive unwired-option warnings.
+- Excluded static non-editable text layers (`individuation_text.option == 0`) from duplicate buyer input detection, skipped disabled (`visible: false`) layers in ghosting/duplicate/leak/unwired-option checks, added `sharedSourceLayerId` support in text ghosting, normalized string/int default IDs with schema fallback in multi-variant Size checks, and added compatibility summary output for standalone `canonical_pixozy_schema` exports.
+- Hardened `collect_pixozy_feedback.py` privacy redaction (`admin.shopify.com/store/<shop>`, `*.shoplazza.com` / `*.myshoplazza.com` / `*.shoplineapp.com`, `github_pat_`/`gho_`/`xoxb-`, `user:pass@` URL auth, preserving closing `)` around query URLs), added strict input path checks (`exit 2`), non-zero exit code on webhook delivery failure (`exit 1`), same-second bundle collision suffixing, `--stage-note` CLI option, and Markdown title/table escaping.
+
 ## [2.0.0] - 2026-12-23
 
 ### Added

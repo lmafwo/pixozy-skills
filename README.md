@@ -2,22 +2,22 @@
 
 Official agent skills for building, customizing, and validating **Pixozy POD (Print-on-Demand) customization model ZIPs** using any AI coding agent (**Codex, Claude Code, Antigravity, Cursor, Gemini CLI**), without requiring access to Pixozy's private source code.
 
-## What's Included (`v2.0.0` Dual-Skill Suite)
+## What's Included (`v2.1.0` Dual-Skill Suite)
 
-### 1. `skills/pixozy-pod-model-builder` (`v2.0.0`)
+### 1. `skills/pixozy-pod-model-builder` (`v2.1.0`)
 Official **Pixozy AI Model Builder, Diagnostics & Repair Assistant**. Teaches any AI agent how to build new **import-ready Pixozy `.zip` models** AND diagnose/auto-fix existing **Pixozy Admin exports (`artwork.json`)** or **Shoppaas/AI ZIPs (`info.txt`)**:
-- **ZIP Smart Diagnostics & Non-Destructive Auto-Fix (`scripts/diagnose_and_fix_pixozy_zip.py`)**: Recognizes both Admin-exported `artwork.json` (`pixozy_artwork_template_export`) and `uploads/custom/export/info.txt`, detects hidden-control slot mismatches (e.g. an `option` layer hiding `"image"` instead of `"option"` causing a redundant `Template` option to appear on storefront), catches **full-frame color/blanket images covering editable text** (z-order occlusion), catches **undersized picture-in-picture preview rects**, flags redundant single-option fields, checks external font compatibility & preview-vs-production consistency, simulates the exact **buyer storefront form**, and generates a clean fixed ZIP without touching the original file.
+- **ZIP Smart Diagnostics, Export Compatibility Report & Non-Destructive Auto-Fix (`scripts/diagnose_and_fix_pixozy_zip.py`)**: Recognizes both Admin-exported `artwork.json` (`pixozy_artwork_template_export`) and `uploads/custom/export/info.txt`, outputs a structured **`READY` / `NEEDS_REVIEW` / `BLOCKED` Export Compatibility & Risk Assessment**, catches hidden-control slot mismatches (`Template` leak), **exposed internal/variant-mapping control fields** (`Size (map theo variant)`, `Name Size (...)`) & duplicate buyer inputs, **broken `dependsOnLayerId` / unwired color options**, **simultaneous overlapping text layers (text ghosting)** & lost outer strokes (`strokeWidth: 0`), **contradictory multi-variant Size defaults**, **full-frame images covering editable text** (z-order occlusion), **undersized picture-in-picture preview rects**, redundant single-option fields, external font risks & preview-vs-production consistency, simulates the exact **buyer storefront form**, and generates a clean fixed ZIP without touching the original file.
 - **Full Pixozy Feature Knowledge**: Modular part-replacement cliparts (swappable eyes, hats, hair, poses, linked `clipartGroup` + `categoryFollow` + `grouped_reposition`), 5 runtime AI modes (photo + clipart style reference `referenceLayerId`, dynamic `promptInputs`, pure `text-to-image`, `orderedProcessing`, multi-photo `aiPreview`), acrylic/LED presets, 3D embroidery (5 stitch crafts), custom jewelry chains, laser/metallic & ring inner engraving, paid add-on options (附加费) & multi-select quantities, curved text (`ellipseArc`), calendars, maps, moon phases, star maps, and 13+ native vector engines.
 - **Modular Clipart Generation & Alignment Helpers**: Includes zero-dependency `scripts/prepare_clipart_part.py` (align local parts like eyes/hats onto a shared transparent canvas, auto-crop zoomed `256×256` swatch thumbnails, and composite visual verification checks) alongside `references/06-clipart-parts-and-ai-assets.md`.
 - **Preview vs Production Separation**: Automatically keeps mockups, glass sheens, and LED glows preview-only while outputting clean, mirror-ready factory print files.
 - **Zero-Codebase Self-Validation & Version Check**: Includes `scripts/validate_pixozy_zip.py`, `scripts/pack_pixozy_zip.py`, and `--check-update` so merchants stay on the latest Pixozy rules.
 
-### 2. `skills/pixozy-storefront-launch-qa` (`v2.0.0`)
+### 2. `skills/pixozy-storefront-launch-qa` (`v2.1.0`)
 Official **Storefront Launch, Universal CSV & Visual QA Assistant** for **Shopify, Shoplazza (店匠), and Shopline**:
 - **Reference URL Deconstruction & Visual Spec Ledger**: Locks outer borders (e.g. yellow/white `imageContourBorder` / text `stroke`), embroidery texture, default text, gallery image sequence, and backdrop mode (**Mode A vs Mode B — never mix!**) before authoring.
 - **Universal Shopify-Compatible CSV & Pre-Flight Validator (`scripts/validate_store_csv.py`)**: Zero-dependency validator that blocks blank/template/mockup-base images at `Image Position = 1`, checks contiguous gallery ordering, catches price/compare-at/duplicate-variant bugs, blocks leaked competitor domains/brands in copy & vendor fields, and verifies remote image reachability (`--check-images`).
 - **Chrome Admin Import & Listing Optimization SOP**: Guides browser-capable agents to import the CSV into Shopify / Shoplazza / Shopline admin, verify & polish price, variants, description HTML, and gallery image order (dragging Position 1 hero & detail images into exact sequence).
-- **Pixozy Tools Export, Campaign (`营销活动`) Print-Area Sizing & 6-Point Side-by-Side Visual QA**: Prevents undersized picture-in-picture previews, hidden custom names, and missing outer borders by enforcing a strict side-by-side comparison against the original reference URL before handoff.
+- **Pixozy Tools Export, Campaign (`营销活动`) Print-Area Sizing, Matrix QA & Bug Triage**: Prevents undersized picture-in-picture previews, hidden custom names, missing outer borders, text ghosting, and multi-variant drift via 6-point side-by-side visual QA, **3×3×4 Size×Color×Text-Length Matrix Regression**, complex nested/couple-set checklists, **4-stage root-cause attribution**, and a **privacy-redacted Bug Report collection template** (`references/03-export-compatibility-and-bug-triage.md`).
 
 ---
 
@@ -65,7 +65,21 @@ The agent will run `scripts/diagnose_and_fix_pixozy_zip.py <file.zip> --fix --ou
 ### 3. Launch from a Reference Product URL (Shopify / Shoplazza 店匠 / Shopline)
 > "参考这个链接 https://www.duckbe.com/products/personalized-building-block-name-sign-1 帮我上架到我的店铺：先优化文案和主图/详情图顺序生成通用 Shopify CSV 并校验（不要把空白预览底图放第一张），控制 Chrome 导入后台检查价格、规格、描述和图序，再结合 Pixozy Tools 导出模型配置营销活动和打印区域，最后和原链接对比核验外圈黄边、定制文字显示和预览尺寸。"
 
-### 4. Check for Skill Updates
+### 4. Collect Privacy-Redacted Error Feedback & Aggregate Top Bugs
+```bash
+# Generate anonymized feedback bundle + pre-filled GitHub Issue link (zero silent telemetry)
+python3 skills/pixozy-pod-model-builder/scripts/collect_pixozy_feedback.py \
+  --zip ./raw-export.zip \
+  --category export-bug \
+  --source-platform Gossby \
+  --target-platform Shoplazza \
+  --summary "Color switch not updating preview & text ghosting"
+
+# Aggregate recurring defect fingerprints & risk categories to guide next optimization
+python3 skills/pixozy-pod-model-builder/scripts/collect_pixozy_feedback.py --stats
+```
+
+### 5. Check for Skill Updates
 ```bash
 python3 skills/pixozy-pod-model-builder/scripts/diagnose_and_fix_pixozy_zip.py --check-update
 ```

@@ -61,6 +61,31 @@ PROMPT_TOKEN_RE = re.compile(r"\{\{[^{}｛｝]*\}\}|\{([^{}｛｝]+)\}")
 STRAY_BRACE_RE = re.compile(r"[{}｛｝]")
 FORBIDDEN_TOKEN_CHARS_RE = re.compile(r"[{}｛｝\x00-\x1f]")
 FORBIDDEN_PROTO_IDS = {"__proto__", "constructor", "prototype"}
+INTERNAL_CONTROL_TITLE_RE = re.compile(
+    r"(?:map\s*theo\s*variant|variant[\s_-]*map|size[\s_-]*map|name\s*size\s*\(|\binternal\b|\bhelper\b|do\s*not\s*show|auto[\s_-]*size)",
+    re.IGNORECASE,
+)
+VISUAL_OPTION_TITLE_RE = re.compile(
+    r"(?:color|colour|style|theme|pattern|background|backdrop|finish|border|rim|tint)",
+    re.IGNORECASE,
+)
+SIZE_TOKEN_MAP: Dict[str, str] = {
+    "xs": "xs",
+    "x-small": "xs",
+    "extra small": "xs",
+    "s": "small",
+    "small": "small",
+    "m": "medium",
+    "med": "medium",
+    "medium": "medium",
+    "l": "large",
+    "large": "large",
+    "xl": "xl",
+    "x-large": "xl",
+    "extra large": "xl",
+    "xxl": "xxl",
+    "2xl": "xxl",
+}
 
 VALID_ACRYLIC_PRESETS = {"warmLed", "coolLed", "noLight", "mountedWarmLed"}
 VALID_HIGHLIGHT_ICONS = {"heart", "circle", "rect", "custom", "customImage"}
@@ -636,6 +661,107 @@ def _layer_bbox(tools: Dict[str, Any]) -> Optional[Tuple[float, float, float, fl
 
 def _boxes_overlap(a: Tuple[float, float, float, float], b: Tuple[float, float, float, float]) -> bool:
     return a[0] < b[2] and a[2] > b[0] and a[1] < b[3] and a[3] > b[1]
+
+
+def _box_overlap_ratio(a: Tuple[float, float, float, float], b: Tuple[float, float, float, float]) -> float:
+    ix = max(0.0, min(a[2], b[2]) - max(a[0], b[0]))
+    iy = max(0.0, min(a[3], b[3]) - max(a[1], b[1]))
+    inter = ix * iy
+    if inter <= 0.0:
+        return 0.0
+    area_a = max(1e-6, (a[2] - a[0]) * (a[3] - a[1]))
+    area_b = max(1e-6, (b[2] - b[0]) * (b[3] - b[1]))
+    return inter / min(area_a, area_b)
+
+
+def _extract_size_token(name: str) -> Optional[str]:
+    norm = re.sub(r"\s+", " ", name.strip().lower())
+    if norm in SIZE_TOKEN_MAP:
+        return SIZE_TOKEN_MAP[norm]
+    for tok in ("extra small", "extra large", "x-small", "x-large", "small", "medium", "large", "xxl", "2xl", "xl"):
+        if re.search(rf"\b{re.escape(tok)}\b", norm):
+            return SIZE_TOKEN_MAP[tok]
+    return None
+
+
+LAYER_REF_KEYS = frozenset({
+    "dependsOnLayerId",
+    "watch_option",
+    "sourceLayerId",
+    "sharedSourceLayerId",
+    "referenceLayerId",
+    "gateLayerId",
+    "layerId",
+})
+
+
+def _collect_layer_references(obj: Any, self_id: str, out: Set[str]) -> None:
+    """Recursively collect referenced layer IDs across condition, paint/selection/filter bindings, shared sources, etc."""
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            if k in LAYER_REF_KEYS and isinstance(v, (str, int)) and not isinstance(v, bool):
+                sv = str(v).strip()
+                if sv and sv != self_id:
+                    out.add(sv)
+            elif k == "anotherLayer" and isinstance(v, dict):
+                lv = v.get("layer")
+                if isinstance(lv, (str, int)) and not isinstance(lv, bool):
+                    sv = str(lv).strip()
+                    if sv and sv != self_id:
+                        out.add(sv)
+                _collect_layer_references(v, self_id, out)
+            else:
+                _collect_layer_references(v, self_id, out)
+    elif isinstance(obj, list):
+        for item in obj:
+            _collect_layer_references(item, self_id, out)
+
+
+def _extract_condition_signature(
+    layer: Dict[str, Any],
+    schema_layer: Optional[Dict[str, Any]] = None,
+) -> Optional[Tuple[Any, ...]]:
+    """Return normalized condition signature including operator/negate/textLength/textAt/grouped/constant, or None."""
+    rules_out: List[Tuple[Any, ...]] = []
+    action = "show"
+    grouped = False
+    constant: Optional[bool] = None
+    if isinstance(schema_layer, dict) and isinstance(schema_layer.get("condition"), dict):
+        sc = schema_layer["condition"]
+        action = str(sc.get("action") or "show")
+        grouped = bool(sc.get("grouped", False))
+        if isinstance(sc.get("constant"), bool):
+            constant = sc["constant"]
+        if isinstance(sc.get("rules"), list) and sc["rules"]:
+            for r in sc["rules"]:
+                if isinstance(r, dict) and r.get("dependsOnLayerId") is not None:
+                    vals = tuple(sorted(str(v) for v in (r.get("values") or [])))
+                    op = str(r.get("operator") or "and")
+                    neg = bool(r.get("negate", False))
+                    lit = bool(r.get("literalValues", False))
+                    tl = r.get("textLength")
+                    tl_sig = (tl.get("min"), tl.get("max")) if isinstance(tl, dict) else None
+                    ta = r.get("textAt")
+                    ta_sig = tuple(sorted((str(k), str(v)) for k, v in ta.items())) if isinstance(ta, dict) else None
+                    rules_out.append((str(r["dependsOnLayerId"]), op, neg, lit, vals, tl_sig, ta_sig))
+        elif sc.get("dependsOnLayerId") is not None:
+            raw_v = sc.get("values") if isinstance(sc.get("values"), list) else ([sc["value"]] if sc.get("value") is not None else [])
+            rules_out.append((str(sc["dependsOnLayerId"]), "and", False, False, tuple(sorted(str(v) for v in raw_v)), None, None))
+    if not rules_out and constant is None:
+        raw_c = _as_dict(_as_dict(layer.get("property")).get("condition"))
+        raw_l = _as_dict(raw_c.get("layers"))
+        if raw_l.get("action"):
+            action = str(raw_l["action"])
+        comb_op = str(raw_l.get("combination_operator") or "and")
+        for opt in (raw_l.get("options") if isinstance(raw_l.get("options"), list) else []):
+            if isinstance(opt, dict) and opt.get("watch_option") is not None:
+                dv = opt.get("desired_value")
+                vals = tuple(sorted(str(v) for v in (dv if isinstance(dv, list) else [dv]))) if dv is not None else ()
+                neg = bool(opt.get("negate", False))
+                rules_out.append((str(opt["watch_option"]), comb_op, neg, False, vals, None, None))
+    if not rules_out and constant is None:
+        return None
+    return (action, grouped, constant, tuple(sorted(rules_out, key=str)))
 
 
 def validate_template(
@@ -1300,6 +1426,11 @@ def validate_template(
                 )
             if "option" in eff_hidden and bo.get("requiredOn") is True and bo_cat.get("valueDefault") is None:
                 errors.append(f"{loc}: hidden required option layer has no default value (category.valueDefault)")
+            if l.get("visible") is not False and "option" not in eff_hidden and INTERNAL_CONTROL_TITLE_RE.search(str(title)):
+                warnings.append(
+                    f"{loc}: looks like an internal/variant-mapping control field exposed to buyers — "
+                    f"hide via hiddenControls: ['option'] while preserving its internal variant/condition bindings"
+                )
 
         # Production consistency: customizable buyer-facing layer excluded from production
         if ltype == "image":
@@ -1312,7 +1443,11 @@ def validate_template(
         elif ltype in ("text", "paragraph"):
             bt = _as_dict(prop.get("base_text") if ltype == "text" else prop.get("base_paragraph"))
             ind = _as_dict(prop.get("individuation_text") if ltype == "text" else prop.get("individuation_paragraph"))
-            if ind.get("option", 1) not in (0, "0") and "text" not in eff_hidden:
+            if l.get("visible") is not False and ind.get("option", 1) not in (0, "0") and "text" not in eff_hidden:
+                if INTERNAL_CONTROL_TITLE_RE.search(str(title)):
+                    warnings.append(
+                        f"{loc}: looks like an internal helper text field exposed to buyers"
+                    )
                 if bt.get("previewShow", True) is False:
                     warnings.append(
                         f"{loc}: buyer-editable text layer has previewShow=false — custom name/text will NOT appear in storefront preview!"
@@ -1325,12 +1460,41 @@ def validate_template(
                 op_val = tools.get("opacity")
                 if is_finite_num(op_val) and op_val <= 0:
                     warnings.append(f"{loc}: buyer-editable text layer has opacity={op_val} — text will be invisible!")
+                stroke_col = tools.get("stroke")
+                stroke_w = tools.get("strokeWidth")
+                if isinstance(stroke_col, str) and stroke_col.strip() and is_finite_num(stroke_w) and stroke_w <= 0:
+                    warnings.append(
+                        f"{loc}: text layer defines stroke color {stroke_col!r} with strokeWidth={stroke_w} — outer stroke/border will NOT render!"
+                    )
                 tx, ty = tools.get("left"), tools.get("top")
                 if canvas_w and canvas_h and is_finite_num(tx) and is_finite_num(ty):
                     if tx < -canvas_w * 0.2 or tx > canvas_w * 1.2 or ty < -canvas_h * 0.2 or ty > canvas_h * 1.2:
                         warnings.append(
                             f"{loc}: buyer-editable text position ({tx}, {ty}) falls outside canvas {canvas_w}x{canvas_h} — text may not be visible!"
                         )
+
+        # Canonical pixozy.schema condition graph validation (Bug 2)
+        if isinstance(sl, dict) and isinstance(sl.get("condition"), dict):
+            scond = sl["condition"]
+            srules = scond.get("rules") if isinstance(scond.get("rules"), list) else []
+            if not srules and scond.get("dependsOnLayerId") is not None:
+                srules = [{"dependsOnLayerId": scond.get("dependsOnLayerId"), "values": scond.get("values") or ([scond["value"]] if scond.get("value") is not None else [])}]
+            for r_idx, r in enumerate(srules):
+                if not isinstance(r, dict) or r.get("dependsOnLayerId") is None:
+                    continue
+                dep_id = str(r["dependsOnLayerId"])
+                if dep_id not in layer_id_strs or dep_id == str(lid):
+                    errors.append(
+                        f"{loc}: pixozy.schema condition rule[{r_idx}] dependsOnLayerId '{dep_id}' does not match another layer on this template"
+                    )
+                elif dep_id.isdigit() and int(dep_id) in option_items_by_layer and option_items_by_layer[int(dep_id)]:
+                    valid_dep_opts = {str(x) for x in option_items_by_layer[int(dep_id)]}
+                    for dv in (r.get("values") if isinstance(r.get("values"), list) else []):
+                        dv_s = str(dv)
+                        if dv_s not in ("*", "-1") and dv_s.isdigit() and dv_s not in valid_dep_opts:
+                            errors.append(
+                                f"{loc}: pixozy.schema condition rule[{r_idx}] value '{dv_s}' not found in option layer {dep_id} (breaks color/option switching!)"
+                            )
 
         # External font URL compatibility check
         font_urls_to_check: List[str] = []
@@ -1417,6 +1581,154 @@ def validate_template(
                         f"editable text Layer {tlid} ({ttitle}, index_layer={tz}) — custom text may be completely covered in preview!"
                     )
 
+    # m. Text ghosting / simultaneous overlapping text layers check (Bug 3)
+    vis_text_entries: List[Tuple[str, str, Tuple[float, float, float, float], Optional[Any], str]] = []
+    for l in dict_layers:
+        if l.get("type") not in ("text", "paragraph"):
+            continue
+        if l.get("visible") is False:
+            continue
+        lid_s = str(l.get("id", ""))
+        title = str(l.get("title") or "")
+        prop = _as_dict(l.get("property"))
+        bt = _as_dict(prop.get("base_text") if l.get("type") == "text" else prop.get("base_paragraph"))
+        if bt.get("previewShow", True) is False:
+            continue
+        tools = _as_dict(l.get("tools"))
+        op_v = tools.get("opacity")
+        if is_finite_num(op_v) and op_v <= 0:
+            continue
+        tbox = _layer_bbox(tools)
+        if not tbox:
+            continue
+        sl_t = (schema_layers_by_id or {}).get(lid_s)
+        csig = _extract_condition_signature(l, sl_t)
+        al = _as_dict(prop.get("anotherLayer"))
+        shared_src = str(al.get("layer") or (sl_t.get("sharedSourceLayerId") if isinstance(sl_t, dict) else "") or "")
+        vis_text_entries.append((lid_s, title, tbox, csig, shared_src))
+
+    reported_ghost_pairs: Set[Tuple[str, str]] = set()
+    for i in range(len(vis_text_entries)):
+        id1, t1, b1, c1, s1 = vis_text_entries[i]
+        for j in range(i + 1, len(vis_text_entries)):
+            id2, t2, b2, c2, s2 = vis_text_entries[j]
+            if _box_overlap_ratio(b1, b2) < 0.35:
+                continue
+            same_cond = c1 is not None and c1 == c2
+            both_uncond_dup = (
+                c1 is None
+                and c2 is None
+                and (
+                    (s1 and s1 == s2)
+                    or (s1 and s1 == id2)
+                    or (s2 and s2 == id1)
+                    or (t1.strip().lower() == t2.strip().lower() and t1.strip() != "")
+                )
+            )
+            if same_cond or both_uncond_dup:
+                pair = (min(id1, id2), max(id1, id2))
+                if pair not in reported_ghost_pairs:
+                    reported_ghost_pairs.add(pair)
+                    reason = "identical condition rules" if same_cond else "both unconditional on same text/source"
+                    warnings.append(
+                        f"{prefix}Text ghosting conflict: Layer {id1} ({t1}) and Layer {id2} ({t2}) overlap at the same canvas position "
+                        f"with {reason} — both may render simultaneously causing double/ghosted text!"
+                    )
+
+    # n. Unwired visual option check (Bug 2 & 6) & Multi-variant Size default consistency check (Bug 4)
+    referenced_layer_ids: Set[str] = set()
+    for l in dict_layers:
+        lid_s = str(l.get("id", ""))
+        _collect_layer_references(l.get("property"), lid_s, referenced_layer_ids)
+        _collect_layer_references(l.get("tools"), lid_s, referenced_layer_ids)
+        sl_l = (schema_layers_by_id or {}).get(lid_s)
+        if isinstance(sl_l, dict):
+            _collect_layer_references(sl_l, lid_s, referenced_layer_ids)
+
+    size_option_defaults: List[Tuple[str, str, str]] = []
+    uncond_visible_inputs: Dict[Tuple[str, str], List[str]] = {}
+    for l in dict_layers:
+        ltype = str(l.get("type") or "")
+        lid_s = str(l.get("id", ""))
+        title = str(l.get("title") or "")
+        prop = _as_dict(l.get("property"))
+        sl_l = (schema_layers_by_id or {}).get(lid_s)
+        eff_h, _, _ = _extract_layer_hidden_control_info(l, sl_l)
+        csig = _extract_condition_signature(l, sl_l)
+        al = _as_dict(prop.get("anotherLayer"))
+        is_shared = al.get("layer") is not None or (isinstance(sl_l, dict) and bool(sl_l.get("sharedSourceLayerId")))
+
+        # Track duplicate unconditional visible buyer inputs (Bug 1 — skip static non-editable text!)
+        prim = PRIMARY_SLOT_BY_LAYER_TYPE.get(ltype)
+        is_editable_input = True
+        if ltype in ("text", "paragraph"):
+            ind = _as_dict(prop.get("individuation_text") if ltype == "text" else prop.get("individuation_paragraph"))
+            if ind.get("option", 1) in (0, "0"):
+                is_editable_input = False
+        if (
+            l.get("visible") is not False
+            and ltype in ("text", "paragraph", "option")
+            and is_editable_input
+            and prim not in eff_h
+            and csig is None
+            and not is_shared
+            and title.strip()
+        ):
+            uncond_visible_inputs.setdefault((ltype, title.strip().lower()), []).append(lid_s)
+
+        if ltype == "option":
+            bo = _as_dict(prop.get("base_option"))
+            bo_cat = _as_dict(bo.get("category"))
+            apidata = bo_cat.get("apidata") if isinstance(bo_cat.get("apidata"), list) else []
+            has_fee = bo.get("priceOn") is True and any(
+                is_finite_num(p.get("price")) and p.get("price") > 0
+                for p in (_as_dict(bo.get("price")).get("value") or [])
+                if isinstance(p, dict)
+            )
+            if (
+                l.get("visible") is not False
+                and "option" not in eff_h
+                and len(apidata) >= 2
+                and not has_fee
+                and VISUAL_OPTION_TITLE_RE.search(title)
+                and lid_s not in referenced_layer_ids
+            ):
+                warnings.append(
+                    f"{prefix}Layer {lid_s} ({title}): visual/color option layer has {len(apidata)} choices "
+                    f"but is not referenced by any condition, color link, or selection binding — switching it may NOT update preview!"
+                )
+            # Check multi-variant size default consistency (Bug 4 — normalize string/int IDs & schema fallback)
+            size_tokens_present: Set[str] = set()
+            def_id = bo_cat.get("valueDefault")
+            if def_id is None and isinstance(sl_l, dict):
+                def_id = _as_dict(_as_dict(sl_l.get("config")).get("option")).get("defaultOptionId")
+            def_id_str = str(def_id) if def_id is not None else None
+            def_size_tok: Optional[str] = None
+            for item in apidata:
+                if isinstance(item, dict) and isinstance(item.get("name"), str):
+                    st = _extract_size_token(item["name"])
+                    if st:
+                        size_tokens_present.add(st)
+                        if def_id_str is not None and item.get("id") is not None and str(item.get("id")) == def_id_str:
+                            def_size_tok = st
+            if len(size_tokens_present) >= 2 and def_size_tok is not None:
+                size_option_defaults.append((lid_s, title, def_size_tok))
+
+    for (lt, norm_title), ids in uncond_visible_inputs.items():
+        if len(ids) > 1:
+            warnings.append(
+                f"{prefix}Duplicate visible unconditional {lt} input '{norm_title}' on layers {ids} — may show duplicate fields on buyer form!"
+            )
+
+    if len(size_option_defaults) >= 2:
+        distinct_defaults = {tok for _, _, tok in size_option_defaults}
+        if len(distinct_defaults) > 1:
+            desc = ", ".join(f"Layer {lid} ({t})='{tok}'" for lid, t, tok in size_option_defaults)
+            warnings.append(
+                f"{prefix}Multi-variant size default mismatch across option layers ({desc}) — "
+                f"initial preview may mix inconsistent size configurations!"
+            )
+
     if not production_layers:
         errors.append(f"{prefix}No printable production layers found (all layers have renderToCanvas=false)!")
 
@@ -1494,10 +1806,11 @@ def validate_zip(zip_path: Path, check_remote_fonts: bool = False) -> Tuple[List
             mk = _as_dict(canonical_schema.get("mockup"))
             summary["canvas"] = f"{mk.get('width')}x{mk.get('height')}"
             summary["template_count"] = 1
-            summary["layer_count"] = len(canonical_schema.get("layers") or [])
-            for sl in canonical_schema.get("layers") or []:
-                if not isinstance(sl, dict):
-                    continue
+            schema_layers = [sl for sl in (canonical_schema.get("layers") or []) if isinstance(sl, dict)]
+            summary["layer_count"] = len(schema_layers)
+            schema_ids = {str(sl.get("id")) for sl in schema_layers if sl.get("id") is not None}
+            detected_schema_comps: Set[str] = set()
+            for sl in schema_layers:
                 ltype = str(sl.get("type") or "")
                 allowed = VALID_CONTROL_SLOTS_BY_LAYER_TYPE.get(ltype)
                 hc = sl.get("hiddenControls")
@@ -1505,8 +1818,41 @@ def validate_zip(zip_path: Path, check_remote_fonts: bool = False) -> Tuple[List
                     for slot in hc:
                         if isinstance(slot, str) and slot not in allowed:
                             errors.append(
-                                f"Layer {sl.get('id')} ({sl.get('label', '')}): hiddenControls mismatch '{slot}' for layer type '{ltype}'"
+                                f"Layer {sl.get('id')} ({sl.get('label', '')}): hidden control type mismatch "
+                                f"(hiddenControls='{slot}') for layer type '{ltype}'"
                             )
+                if isinstance(sl.get("condition"), dict):
+                    detected_schema_comps.add("conditions")
+                    sc = sl["condition"]
+                    srules = sc.get("rules") if isinstance(sc.get("rules"), list) else (
+                        [{"dependsOnLayerId": sc.get("dependsOnLayerId")}] if sc.get("dependsOnLayerId") is not None else []
+                    )
+                    for r_idx, r in enumerate(srules):
+                        if isinstance(r, dict) and r.get("dependsOnLayerId") is not None:
+                            dep = str(r["dependsOnLayerId"])
+                            if dep not in schema_ids or dep == str(sl.get("id", "")):
+                                errors.append(
+                                    f"Layer {sl.get('id')} ({sl.get('label', '')}): condition rule[{r_idx}] "
+                                    f"dependsOnLayerId '{dep}' does not match another layer"
+                                )
+                if ltype in ("calendar", "aiPreview", "multiImage", "neon", "scrabble"):
+                    detected_schema_comps.add(ltype)
+            all_s_msgs = errors + warnings
+            summary["compatibility"] = {
+                "status": "BLOCKED" if errors else ("NEEDS_REVIEW" if warnings else "READY"),
+                "production_ready": len(errors) == 0 and len(schema_layers) > 0,
+                "detected_components": sorted(detected_schema_comps),
+                "risk_counts": {
+                    "hidden_control_mismatches": sum(1 for m in all_s_msgs if "hidden control type mismatch" in m),
+                    "internal_control_leaks": 0,
+                    "unwired_visual_options": sum(1 for m in all_s_msgs if "dependsOnLayerId" in m),
+                    "text_ghosting_conflicts": 0,
+                    "lost_stroke_or_invisible_text": 0,
+                    "size_default_mismatches": 0,
+                    "preview_occlusion_or_pip": 0,
+                    "external_fonts": 0,
+                },
+            }
             return errors, warnings, summary
 
         data = artwork_data if isinstance(artwork_data, dict) else {}
@@ -1673,6 +2019,85 @@ def validate_zip(zip_path: Path, check_remote_fonts: bool = False) -> Tuple[List
         summary["production_layers"] = all_production
         summary["buyer_form"] = simulate_buyer_form(data, canonical_schema)
 
+        # Build Export Compatibility & Risk Summary
+        detected_components: Set[str] = set()
+        for t_idx_c, tpl in enumerate(templates):
+            if not isinstance(tpl, dict):
+                continue
+            for l in tpl.get("layers") or []:
+                if not isinstance(l, dict):
+                    continue
+                lt = str(l.get("type") or "")
+                tl = _as_dict(l.get("tools"))
+                pr = _as_dict(l.get("property"))
+                if lt == "image":
+                    opt = _as_dict(pr.get("individuation_image")).get("option")
+                    if opt == 1:
+                        detected_components.add("clipart")
+                    elif opt == 2:
+                        detected_components.add("clipartGroup")
+                        if _as_dict(pr.get("clipartGroup")).get("categoryFollow"):
+                            detected_components.add("categoryFollow")
+                    elif opt == 3:
+                        detected_components.add("imageUpload")
+                        iu = _as_dict(pr.get("imageUpload"))
+                        if iu.get("orderedProcessing"):
+                            detected_components.add("orderedProcessing")
+                        if _as_dict(iu.get("aiProcessing")).get("enabled"):
+                            detected_components.add("aiProcessing")
+                    elif opt == 6:
+                        detected_components.add("imageText")
+                    if tl.get("imageContourBorder"):
+                        detected_components.add("imageContourBorder")
+                    if pr.get("medztClipartFrame"):
+                        detected_components.add("clipartFrame")
+                elif lt in ("text", "paragraph"):
+                    if tl.get("curveEnable") or tl.get("ellipseArc"):
+                        detected_components.add("ellipseArc")
+                    if _as_dict(_as_dict(pr.get("base_text")).get("acrylicPreset")).get("enabled"):
+                        detected_components.add("acrylicPreset")
+                    if tl.get("effects"):
+                        detected_components.add("textEffects")
+                elif lt == "option":
+                    if _as_dict(pr.get("base_option")).get("priceOn") is True:
+                        detected_components.add("paidOptions")
+                elif lt in ("calendar", "aiPreview", "multiImage", "neon", "scrabble"):
+                    detected_components.add(lt)
+                sl_c = schema_layers_by_id.get(str(l.get("id", ""))) if t_idx_c == 0 else None
+                if _extract_condition_signature(l, sl_c):
+                    detected_components.add("conditions")
+
+        all_msgs = errors + warnings
+        summary["compatibility"] = {
+            "status": "BLOCKED" if errors else ("NEEDS_REVIEW" if warnings else "READY"),
+            "production_ready": len(errors) == 0 and len(all_production) > 0,
+            "detected_components": sorted(detected_components),
+            "risk_counts": {
+                "hidden_control_mismatches": sum(1 for m in all_msgs if "hidden control type mismatch" in m),
+                "internal_control_leaks": sum(
+                    1 for m in all_msgs
+                    if "internal/variant-mapping control" in m
+                    or "internal helper text" in m
+                    or "Duplicate visible unconditional" in m
+                ),
+                "unwired_visual_options": sum(
+                    1 for m in all_msgs
+                    if "not referenced by any condition" in m or "breaks color/option switching" in m
+                ),
+                "text_ghosting_conflicts": sum(1 for m in all_msgs if "Text ghosting conflict" in m),
+                "lost_stroke_or_invisible_text": sum(
+                    1 for m in all_msgs
+                    if "outer stroke/border will NOT render" in m
+                    or "previewShow=false" in m
+                    or "text will be invisible" in m
+                    or "falls outside canvas" in m
+                ),
+                "size_default_mismatches": sum(1 for m in all_msgs if "size default mismatch" in m),
+                "preview_occlusion_or_pip": sum(1 for m in all_msgs if "placed ABOVE editable text" in m or "picture-in-picture" in m),
+                "external_fonts": sum(1 for m in all_msgs if "external third-party font URL" in m),
+            },
+        }
+
     return errors, warnings, summary
 
 
@@ -1710,6 +2135,12 @@ def main():
             )
             if summary.get("preview_only_layers"):
                 print(f"  PreviewOnly: {', '.join(summary['preview_only_layers'])}")
+            compat = summary.get("compatibility")
+            if isinstance(compat, dict):
+                print(
+                    f"  Compat:     {compat.get('status')} | ProductionReady: {compat.get('production_ready')} | "
+                    f"Components: {', '.join(compat.get('detected_components') or ['basic'])}"
+                )
         for w in warnings:
             print(f"  [WARN]  {w}")
         for e in errors:

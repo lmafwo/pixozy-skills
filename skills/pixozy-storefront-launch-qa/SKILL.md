@@ -1,7 +1,7 @@
 ---
 name: pixozy-storefront-launch-qa
 metadata:
-  version: "2.0.0"
+  version: "2.1.0"
   repository: "https://github.com/lmafwo/pixozy-skills"
 description: >-
   End-to-end POD product launch, store CSV generation/validation, Chrome admin
@@ -17,7 +17,7 @@ description: >-
   picture-in-picture preview).
 ---
 
-# Pixozy Storefront Launch & Visual QA (`v2.0.0`)
+# Pixozy Storefront Launch & Visual QA (`v2.1.0`)
 
 Launch personalized POD products from a **reference product URL** to a **verified live storefront** across **Shopify, Shoplazza (店匠), and Shopline** — pairing seamlessly with **`pixozy-pod-model-builder`** and the **Pixozy Tools** Chrome extension.
 
@@ -40,6 +40,7 @@ Before generating any CSV, image, or campaign config, open the reference product
 Read:
 - Universal CSV, copywriting, image order & multi-platform rules: [`references/01-universal-store-csv-contract.md`](./references/01-universal-store-csv-contract.md)
 - Pixozy Tools export, Campaign print-area sizing & 6-point visual QA: [`references/02-pixozy-tools-campaign-and-visual-qa.md`](./references/02-pixozy-tools-campaign-and-visual-qa.md)
+- Export compatibility report, Size×Color×Length matrix QA & 4-stage bug triage: [`references/03-export-compatibility-and-bug-triage.md`](./references/03-export-compatibility-and-bug-triage.md)
 
 ---
 
@@ -78,8 +79,11 @@ When controlling Chrome to upload into **Shopify / Shoplazza (店匠) / Shopline
 ### Phase 4: Pixozy Tools Export & Campaign (`营销活动`) Configuration
 1. **Design Model Preparation**:
    - Export the customization model ZIP via **Pixozy Tools Chrome extension** (or author/adapt one using `pixozy-pod-model-builder`).
-   - Always run `../pixozy-pod-model-builder/scripts/diagnose_and_fix_pixozy_zip.py <model.zip> --fix --out <model-fixed.zip>` BEFORE importing into Pixozy Admin to catch:
-     - Extra leaked `Template` options (hidden-control slot mismatch)
+   - Always run `../pixozy-pod-model-builder/scripts/diagnose_and_fix_pixozy_zip.py <model.zip> --fix --out <model-fixed.zip>` BEFORE importing into Pixozy Admin and check its **`📋 导出兼容性与风险评估`** (`READY` / `NEEDS_REVIEW` / `BLOCKED`) to catch:
+     - Extra leaked `Template` options (hidden-control slot mismatch) or exposed internal/variant-mapping fields (`Size (map theo variant)`, `Name Size (...)`) and duplicate visible buyer inputs
+     - Broken `dependsOnLayerId` / option values or unwired color/visual options that fail to update the preview when switched
+     - Overlapping text layers with identical conditions (text ghosting/doubling) or lost outer strokes (`strokeWidth: 0`)
+     - Contradictory multi-variant `Size` default values across option layers (`Small` vs `Large`)
      - Full-canvas color/blanket image accidentally placed **above** editable `Custom Name` text (z-order occlusion!)
      - Editable text with `previewShow: false`, `opacity: 0`, off-canvas coordinates, or fragile third-party external fonts
      - Missing outer yellow/white border (`imageContourBorder` / `stroke`)
@@ -104,7 +108,9 @@ Open **both** the **original reference product URL** and **your live storefront 
 | 3 | **Framing & Print-Area Scale** | Preview fills 100% cleanly; NO undersized floating "picture-in-picture" box; print/embroidery size matches real product proportions. |
 | 4 | **Effects & Border Fidelity** | Every item in the Phase 1 Visual Ledger (outer yellow/white border, `imageContourBorder`, text stroke, embroidery stitch texture, acrylic glow) matches the reference. |
 | 5 | **Live Interactive Sync** | Editing the custom name, changing thread/font/color/style, and switching store variants updates the preview immediately with 0px drift and no covered text. |
-| 6 | **Production Output Purity** | Pixozy Admin `生产稿` tab outputs pure print/embroidery artwork with zero background mockup or preview-only sheen. |
+| 6 | **Production Output Purity** | Pixozy Admin `生产稿` tab outputs pure print/embroidery artwork with zero background mockup or preview-only sheen, and matches each size variant's physical dimensions (plus front/back for double-sided items). |
+
+> **Multi-Variant Matrix & Error Feedback Collection**: For multi-size/multi-color exports (e.g. Gossby Building Block Name Signs, Flexi Name Keychains, Couple Keychain Sets), run the **Size × Color × Text-Length (`A / EMMA / LUCAS / BENJAMIN`) Matrix QA** and **4-Stage Attribution Triage** in [`references/03-export-compatibility-and-bug-triage.md`](./references/03-export-compatibility-and-bug-triage.md). Whenever a raw export, import, CSV, or live preview defect needs to be collected for Pixozy engineering or Skills rule optimization, run `python3 ../pixozy-pod-model-builder/scripts/collect_pixozy_feedback.py --zip <model.zip> [--csv <import.csv>] --category <cat> --source-platform <site> --target-platform <platform> --summary "<desc>"` to emit a **privacy-redacted feedback bundle + pre-filled GitHub Issue link** (and `--stats` to aggregate recurring patterns).
 
 ---
 
@@ -114,5 +120,6 @@ Open **both** the **original reference product URL** and **your live storefront 
 | :--- | :--- |
 | [`references/01-universal-store-csv-contract.md`](./references/01-universal-store-csv-contract.md) | Universal Shopify-compatible CSV schema for Shopify, Shoplazza (店匠) & Shopline, copy/image optimization rules, gallery ordering, competitor leak checks |
 | [`references/02-pixozy-tools-campaign-and-visual-qa.md`](./references/02-pixozy-tools-campaign-and-visual-qa.md) | Pixozy Tools Chrome export workflow, Campaign print-area sizing & Mode A/B anti-PiP rules, visual effects ledger, and 6-point side-by-side QA checklist |
+| [`references/03-export-compatibility-and-bug-triage.md`](./references/03-export-compatibility-and-bug-triage.md) | Export Compatibility Risk Gate, 3×3×4 Size×Color×Length Matrix QA, complex nested/character-slot & couple-set checklists, 4-stage attribution triage, and privacy-redacted Bug Report template |
 | [`scripts/validate_store_csv.py`](./scripts/validate_store_csv.py) | Zero-dependency CSV pre-flight validator (hero image Position 1 guard, blank-base leak detection, gallery sequence, variants/pricing, competitor leak scan, optional `--check-images`) |
 | `../pixozy-pod-model-builder/` | Companion skill for building, diagnosing, and auto-fixing Pixozy customization model ZIPs |

@@ -380,6 +380,39 @@ def _print_report(
         else:
             print("  ℹ️  未发现需要自动修复的结构问题")
 
+    compat = (post_summary or summary).get("compatibility")
+    if isinstance(compat, dict):
+        status_val = compat.get("status", "UNKNOWN")
+        status_icon = "✅" if status_val == "READY" else ("⚠️" if status_val == "NEEDS_REVIEW" else "❌")
+        prod_ready = "是" if compat.get("production_ready") else "否 (需先解决阻断错误或补充生产层)"
+        comps = compat.get("detected_components") or []
+        risks = compat.get("risk_counts") or {}
+        active_risks = [(k, v) for k, v in risks.items() if isinstance(v, int) and v > 0]
+        print("\n📋 导出兼容性与风险评估:")
+        print(f"  • 状态: {status_icon} {status_val} | 生产稿就绪: {prod_ready}")
+        print(f"  • 已识别组件: {', '.join(comps) if comps else '基础静态/文字/图片图层'}")
+        if active_risks:
+            risk_labels = {
+                "hidden_control_mismatches": "隐藏控件类型错配",
+                "internal_control_leaks": "内部控制字段/重复输入泄露",
+                "unwired_visual_options": "颜色/视觉选项未联动或条件失效",
+                "text_ghosting_conflicts": "文字重影/同位重叠冲突",
+                "lost_stroke_or_invisible_text": "文字描边丢失/隐藏/出界",
+                "size_default_mismatches": "多规格 Size 默认值冲突",
+                "preview_occlusion_or_pip": "预览遮挡或画中画缩放异常",
+                "external_fonts": "第三方外部字体风险",
+            }
+            risk_str = "、".join(f"{risk_labels.get(k, k)}={v}" for k, v in active_risks)
+            print(f"  • 风险项汇总: {risk_str}")
+        else:
+            print("  • 风险项汇总: 无已知静态结构风险 (仍建议做前台 Size×Color×姓名长度 矩阵回归)")
+
+    if errors or warnings:
+        print(
+            "\n📮 遇到导出/导入/规则误报或漏报？运行以下命令生成脱敏反馈包（自动去重并生成 GitHub Issue 链接）:\n"
+            f"   python3 {Path(__file__).resolve().parent / 'collect_pixozy_feedback.py'} --zip <model.zip> --summary \"简要描述现象\""
+        )
+
     print(f"\n💡 Skills 版本: v{ver} | 定期运行 `--check-update` 或 `git pull` 获取最新规则 ({SKILL_REPO_URL})")
 
 
