@@ -1,7 +1,7 @@
 ---
 name: pixozy-pod-model-builder
 metadata:
-  version: "2.2.0"
+  version: "2.3.0"
   repository: "https://github.com/lmafwo/pixozy-skills"
 description: >-
   Official Pixozy AI Model Builder, Diagnostics & Auto-Fix Assistant. Design,
@@ -18,7 +18,7 @@ description: >-
   jewelry chains, paid add-on fees & quantities, curved text, calendars, and maps.
 ---
 
-# Pixozy POD Model Builder & Diagnostics Assistant (`v2.2.0`)
+# Pixozy POD Model Builder & Diagnostics Assistant (`v2.3.0`)
 
 Create, diagnose, repair, validate, and package **Pixozy-compatible customization model ZIPs** that merchants can drag directly into Pixozy Admin (`Artworks → Import`, password left blank) and publish on **Shopify, Shopline, and Shoplazza**.
 
@@ -32,7 +32,7 @@ Create, diagnose, repair, validate, and package **Pixozy-compatible customizatio
 
 1. **Workflow A — Build a New POD Model ZIP from Scratch / Reference** (Steps 1–5 below).
 2. **Workflow B — Diagnose & Auto-Fix an Existing Pixozy ZIP** (Admin-exported `artwork.json` OR AI-generated `info.txt`):
-   - Run `python3 scripts/diagnose_and_fix_pixozy_zip.py <input.zip>` to inspect templates/layers, print the **Export Compatibility & Risk Assessment (`READY` / `NEEDS_REVIEW` / `BLOCKED`)**, catch hidden-control mismatches (`Template` leak), exposed internal/variant-mapping fields (`Size (map theo variant)`, `Name Size (...)`), duplicate buyer inputs, broken `dependsOnLayerId` / unwired color options, simultaneous overlapping text layers (text ghosting) & lost strokes (`strokeWidth: 0`), contradictory multi-variant `Size` defaults, external font risks, preview-vs-production consistency, and simulate the exact **Buyer Storefront View**.
+   - Run `python3 scripts/diagnose_and_fix_pixozy_zip.py <input.zip> [--target-locale de]` to inspect templates/layers, print the **Export Compatibility & Risk Assessment (`READY` / `NEEDS_REVIEW` / `BLOCKED`)**, catch hidden-control mismatches (`Template` leak), exposed internal/variant-mapping fields (`Size (map theo variant)`, `Name Size (...)`), duplicate buyer inputs, broken `dependsOnLayerId` / unwired color options, simultaneous overlapping text layers (text ghosting) & lost strokes (`strokeWidth: 0`), contradictory multi-variant `Size` defaults, external font risks, **bundled TTF/OTF/WOFF missing glyphs for minor-language stores (`ÄÖÜß`, `éèçà`, `ñ`, `łśż`, CJK/RTL)** & untranslated English buyer labels, preview-vs-production consistency, and simulate the exact **Buyer Storefront View**.
    - Run `python3 scripts/diagnose_and_fix_pixozy_zip.py <input.zip> --fix --out <fixed.zip>` to non-destructively generate a repaired, import-ready ZIP while preserving original files, default values, conditions, and production settings.
    - Details in [`references/07-diagnostics-autofix-and-export.md`](./references/07-diagnostics-autofix-and-export.md).
 
@@ -53,6 +53,7 @@ Follow these 5 steps whenever a user asks to design or adapt a POD product for P
 ### Step 1: Plan the Product & Select Pixozy Capabilities
 Map the product brief to Pixozy's native capabilities before generating assets:
 - **Modular Part-Replacement Cliparts (局部替换剪贴画)**: Mix-and-match swappable eyes, hats, hair, glasses, poses, and pet outfits using single clipart (`option: 1`), multi-level clipart groups (`option: 2`, `clipartGroup`), automatic linked switching (`categoryFollow` + `grouped_reposition`), optional part toggles (`layerToggle`), and zoomed `thumb_image` swatches paired with pixel-aligned full-frame `origin_image` PNGs.
+- **Cross-Language / Minor-Language Model Localization (`EN → DE / FR / ES / IT / PT / NL / PL / JA / KO / AR / HE`)**: Translate ONLY buyer-facing labels (`title`, `individuation_*.title`, `base_option.text`, `pixozy.schema.layers[].label`), visible option display names, and default sample canvas text (`tools.text`, `defaultValue`); **NEVER** translate layer/option IDs, engine enums (`option`/`image`/`show`/`warmLed`), ZIP asset paths, or Pixozy's AI upload token `{当前上传图片}` (keep AI image prompts in clear English). Always run `validate_pixozy_zip.py --target-locale <code|de|fr|...>` to verify bundled font glyph coverage (`ÄÖÜäöüß`, accents, CJK/RTL) and ensure +25% text-length room for European languages (full guide: `../pixozy-storefront-launch-qa/references/04-multilingual-localization-guide.md`).
 - **Photo & AI Customization**: Buyer upload (`option: 3`), fixed transparency masks (`customShape` / `imageMask`), transparent contour stickers (`tools.imageContourBorder`), deterministic AI pipelines (`orderedProcessing`), photo/text/option/clipart-driven AI (`aiProcessing` with `{当前上传图片}`, `promptInputs`, `referenceLayerId`, or pure `mode: "text-to-image"`), and multi-reference AI preview (`ai_preview`).
 - **Material / Lighting Effects**: Acrylic LED/edge-glow (`base_text.acrylicPreset`), 3D embroidery (`tools.effects` + `tools.embroideryThreads`), metallic/laser engraving, ring inner-surface engraving (`tools.ringSurface`), night-light glow, optical glass reflection overlay.
 - **Monetization & Upsells (附加费)**: Paid option add-ons (`base_option.priceOn: true` + `price.value`), multi-select (`multiple: true`), per-option independent quantities (`quantity`), conditional layer visibility (`condition`).

@@ -756,7 +756,7 @@ class TestPixozySkillScripts(unittest.TestCase):
         sys.path.insert(0, str(launch_scripts))
         from validate_store_csv import read_skill_version as launch_ver, validate_store_csv
 
-        self.assertEqual(launch_ver(), "2.2.0")
+        self.assertEqual(launch_ver(), "2.3.0")
 
         with tempfile.TemporaryDirectory() as tmp:
             t = Path(tmp)
@@ -1584,6 +1584,264 @@ class TestPixozySkillScripts(unittest.TestCase):
         self.assertTrue(ok_p)
         self.assertEqual(rcpt, "FB-20261223-99EEFF")
         self.assertIn("201", detail_p)
+
+    def test_multilingual_target_locale_csv_and_zip_font_cmap_audits(self):
+        """Regression for v2.3.0: EN->DE CSV translation/metric/comma-decimal checks + ZIP SFNT cmap glyph & buyer-label audit."""
+        launch_scripts = Path(__file__).resolve().parents[1] / "skills/pixozy-storefront-launch-qa/scripts"
+        sys.path.insert(0, str(launch_scripts))
+        from validate_store_csv import validate_store_csv
+        from validate_pixozy_zip import check_font_locale_glyphs
+
+        def build_ttf_with_unicode_range(start_cp: int, end_cp: int) -> bytes:
+            """Build a genuine minimal TTF whose Format 4 cmap covers [start_cp, end_cp] cleanly."""
+            head = bytearray(54)
+            struct.pack_into(">II", head, 0, 0x00010000, 0x00010000)
+            struct.pack_into(">I", head, 12, 0x5F0F3CF5)
+            struct.pack_into(">HH", head, 16, 0x000B, 1000)
+            struct.pack_into(">hhhh", head, 36, 0, 0, 500, 700)
+            struct.pack_into(">HHhh", head, 44, 0, 8, 2, 0)
+
+            hhea = struct.pack(">IhhhHhhhhhhhhhhhH", 0x00010000, 800, -200, 0, 500, 0, 0, 500, 1, 0, 0, 0, 0, 0, 0, 0, 1)
+            maxp = struct.pack(">IHHHHHHHHHHHHHH", 0x00010000, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0)
+            hmtx = struct.pack(">Hh", 500, 0)
+            loca = struct.pack(">HH", 0, 0)
+            glyf = b"\x00\x00\x00\x00"
+
+            # 2 segments: [start_cp..end_cp] mapped to glyph 1..N (idDelta = 1 - start_cp), plus sentinel 0xFFFF
+            id_delta = (1 - start_cp) & 0xFFFF
+            subtable = (
+                struct.pack(">HHHHHHH", 4, 32, 0, 4, 4, 1, 0)
+                + struct.pack(">HH", end_cp, 0xFFFF)
+                + struct.pack(">H", 0)
+                + struct.pack(">HH", start_cp, 0xFFFF)
+                + struct.pack(">HH", id_delta, 1)
+                + struct.pack(">HH", 0, 0)
+            )
+            cmap = struct.pack(">HH", 0, 1) + struct.pack(">HHI", 3, 1, 12) + subtable
+            name_str = "PixozyDE".encode("utf-16-be")
+            name = struct.pack(">HHH", 0, 1, 18) + struct.pack(">HHHHHH", 3, 1, 0x0409, 1, len(name_str), 0) + name_str
+            post = struct.pack(">IIhhIIIII", 0x00030000, 0, -100, 50, 0, 0, 0, 0, 0)
+
+            tables = {
+                b"cmap": cmap, b"glyf": glyf, b"head": bytes(head), b"hhea": hhea,
+                b"hmtx": hmtx, b"loca": loca, b"maxp": maxp, b"name": name, b"post": post,
+            }
+            tags = sorted(tables.keys())
+            num_tables = len(tags)
+            entry_sel = num_tables.bit_length() - 1
+            search_range = (1 << entry_sel) * 16
+            range_shift = num_tables * 16 - search_range
+            header = struct.pack(">IHHHH", 0x00010000, num_tables, search_range, entry_sel, range_shift)
+            offset = 12 + num_tables * 16
+            records = []
+            body = bytearray()
+            for tag in tags:
+                tdata = tables[tag]
+                pad = (4 - len(tdata) % 4) % 4
+                records.append(struct.pack(">4sIII", tag, _sfnt_checksum(tdata), offset, len(tdata)))
+                body.extend(tdata + b"\x00" * pad)
+                offset += len(tdata) + pad
+            font_bytes = bytearray(header + b"".join(records) + body)
+            head_off = struct.unpack(">I", records[tags.index(b"head")][8:12])[0]
+            adj = (0xB1B0AFBA - _sfnt_checksum(bytes(font_bytes))) & 0xFFFFFFFF
+            struct.pack_into(">I", font_bytes, head_off + 8, adj)
+            return bytes(font_bytes)
+
+        # 1. SFNT cmap check: ASCII-only test font misses German ÄÖÜäöüß; Latin-1 font covers all of them
+        missing_ascii = check_font_locale_glyphs(VALID_TEST_TTF, "de")
+        self.assertEqual(missing_ascii, list("ÄÖÜäöüß"))
+        de_ttf = build_ttf_with_unicode_range(0x0020, 0x00FF)
+        self.assertEqual(check_font_locale_glyphs(de_ttf, "de"), [])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            # 2. Clean German CSV passes with 0 errors and 0 warnings
+            clean_de = t / "clean-de.csv"
+            clean_de.write_text(
+                "Handle,Title,Body (HTML),Vendor,Type,Tags,Published,Option1 Name,Option1 Value,Option2 Name,Option2 Value,Variant SKU,Variant Price,Variant Compare At Price,Image Src,Image Position,Image Alt Text,Variant Image\n"
+                'personalisiertes-bausteine-namensschild,"Personalisiertes Bausteine-Namensschild","<p>Individuelles Namensschild (20 × 8 cm) mit gelbem Rand.</p>",MeinShop,Wohndeko,"geschenk,personalisiert",FALSE,Größe,Klein,Farbe,Rot,DE-BLK-S,29.99,39.99,https://cdn.meinshop.de/hero-namensschild.jpg,1,"Fertiges personalisiertes Bausteine-Namensschild",https://cdn.meinshop.de/hero-namensschild.jpg\n'
+                'personalisiertes-bausteine-namensschild,,,,,,,Größe,Groß,Farbe,Blau,DE-BLK-L,39.99,49.99,https://cdn.meinshop.de/detail-rand.jpg,2,"Nahaufnahme gelber Außenrand",https://cdn.meinshop.de/detail-rand.jpg\n',
+                encoding="utf-8",
+            )
+            e_ok, w_ok, s_ok = validate_store_csv(clean_de, target_locale="de-DE")
+            self.assertEqual(e_ok, [], e_ok)
+            self.assertEqual(w_ok, [], w_ok)
+            self.assertEqual(s_ok["target_locale"], "de")
+
+            # 3. Defective German CSV catches comma-decimal price, untranslated English copy/options, and imperial-only inches
+            bad_de = t / "bad-de.csv"
+            bad_de.write_text(
+                "Handle,Title,Body (HTML),Vendor,Published,Option1 Name,Option1 Value,Option2 Name,Option2 Value,Variant SKU,Variant Price,Image Src,Image Position,Image Alt Text\n"
+                'bad-de-blanket,"Personalized Plush Blanket","<p>Gift for Husband. Size: 50 x 60 in. Machine wash cold.</p>",MeinShop,FALSE,Size,Small,Color,Red,DE-1,"29,99",https://cdn.meinshop.de/hero.jpg,1,"Personalized blanket"\n',
+                encoding="utf-8",
+            )
+            e_bad, w_bad, _ = validate_store_csv(bad_de, target_locale="de")
+            self.assertTrue(any("European comma decimal" in e for e in e_bad), e_bad)
+            self.assertTrue(any("Title still contains untranslated English" in w for w in w_bad), w_bad)
+            self.assertTrue(any("Option1 Name 'Size' appears untranslated English" in w for w in w_bad), w_bad)
+            self.assertTrue(any("Option1 Value 'Small' appears untranslated English" in w for w in w_bad), w_bad)
+            self.assertTrue(any("Option2 Name 'Color' appears untranslated English" in w for w in w_bad), w_bad)
+            self.assertTrue(any("Option2 Value 'Red' appears untranslated English" in w for w in w_bad), w_bad)
+            self.assertTrue(any("imperial inches without metric cm" in w for w in w_bad), w_bad)
+
+            # 4. ZIP --target-locale de catches missing font glyphs & untranslated buyer labels, then passes once localized
+            stage = t / "stage_de"
+            en_zip = t / "en-for-de.zip"
+            data = build_stage_from_example(stage, "minimal-acrylic-nightlight-info.json")
+            # Add an untranslated English buyer label + option choice
+            for l in data["templates"][0]["layers"]:
+                if l["id"] == 401:
+                    l["title"] = "Custom Name"
+                if l["id"] == 201:
+                    l["title"] = "Color"
+                    l["property"]["base_option"]["category"]["apidata"][0]["name"] = "Red"
+            (stage / "uploads/custom/export/info.txt").write_text(json.dumps(data), encoding="utf-8")
+            pack_zip(stage, en_zip)
+            ze, zw, zs = validate_zip(en_zip, target_locale="de")
+            self.assertEqual(ze, [], ze)
+            self.assertTrue(any("missing 7 required 'de' glyph(s)" in w for w in zw), zw)
+            self.assertTrue(any("Custom Name" in w and "untranslated English" in w for w in zw), zw)
+            self.assertTrue(any("['Red']" in w and "untranslated English" in w for w in zw), zw)
+            self.assertGreaterEqual(zs["compatibility"]["risk_counts"]["missing_locale_glyphs"], 1)
+            self.assertGreaterEqual(zs["compatibility"]["risk_counts"]["untranslated_buyer_labels"], 2)
+
+            # Localize font + buyer labels + options -> 0 warnings!
+            (stage / "uploads/pixozy/fonts/serif.otf").write_bytes(de_ttf)
+            for l in data["templates"][0]["layers"]:
+                if l["id"] == 401:
+                    l["title"] = "Wunschname"
+                    l["tools"]["text"] = "LUKAS & MÜLLER"
+                if l["id"] == 201:
+                    l["title"] = "Sockel-Option"
+                    l["property"]["base_option"]["category"]["apidata"][0]["name"] = "Ohne Sockel"
+                    l["property"]["base_option"]["category"]["apidata"][1]["name"] = "Holzsockel (+LED)"
+            (stage / "uploads/custom/export/info.txt").write_text(json.dumps(data), encoding="utf-8")
+            de_zip = t / "clean-de.zip"
+            pack_zip(stage, de_zip)
+            ze2, zw2, zs2 = validate_zip(de_zip, target_locale="de")
+            self.assertEqual(ze2, [], ze2)
+            self.assertEqual(zw2, [], zw2)
+            self.assertEqual(zs2["compatibility"]["status"], "READY")
+
+    def test_v230_deep_review_i18n_cognates_buyer_labels_aliases_and_canonical_schema(self):
+        """Deep review regressions for v2.3.0: DE/FR native cognates no FP, forgotten individuation/base_option/schema labels caught, locale aliases + unknown warning, canonical schema parity."""
+        launch_scripts = Path(__file__).resolve().parents[1] / "skills/pixozy-storefront-launch-qa/scripts"
+        sys.path.insert(0, str(launch_scripts))
+        from validate_store_csv import normalize_locale as csv_norm, validate_store_csv
+        from validate_pixozy_zip import normalize_locale as zip_norm
+
+        # 1. Locale alias normalization
+        self.assertEqual(csv_norm("german"), "de")
+        self.assertEqual(csv_norm("Deutsch"), "de")
+        self.assertEqual(csv_norm("Français"), "fr")
+        self.assertEqual(zip_norm("德语"), "de")
+        self.assertEqual(zip_norm("日本語"), "ja")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            # 2. Authentic German & French CSVs with native cognates (Beige/Gold/Orange/Pink/Style) -> 0 errors, 0 warnings!
+            de_csv = t / "authentic-de.csv"
+            de_csv.write_text(
+                "Handle,Title,Body (HTML),Vendor,Type,Tags,Published,Option1 Name,Option1 Value,Option2 Name,Option2 Value,Variant SKU,Variant Price,Image Src,Image Position,Image Alt Text\n"
+                'kuscheldecke-mit-namen,"Kuscheldecke mit Namen","<p>Weiche Decke 130 × 150 cm.</p>",MeinShop,Decken,"decke,geschenk",FALSE,Größe,Klein,Farbe,Beige,DE-1,39.99,https://cdn.de/hero.jpg,1,"Kuscheldecke Beige"\n'
+                'kuscheldecke-mit-namen,,,,,,,Größe,Mittel,Farbe,Gold,DE-2,49.99,https://cdn.de/2.jpg,2,"Kuscheldecke Gold"\n'
+                'kuscheldecke-mit-namen,,,,,,,Größe,Groß,Farbe,Orange,DE-3,59.99,https://cdn.de/3.jpg,3,"Kuscheldecke Orange"\n'
+                'kuscheldecke-mit-namen,,,,,,,Größe,Groß,Farbe,Pink,DE-4,59.99,https://cdn.de/4.jpg,4,"Kuscheldecke Pink"\n',
+                encoding="utf-8",
+            )
+            e_de, w_de, s_de = validate_store_csv(de_csv, target_locale="german")
+            self.assertEqual(e_de, [], e_de)
+            self.assertEqual(w_de, [], w_de)
+            self.assertEqual(s_de["target_locale"], "de")
+
+            fr_csv = t / "authentic-fr.csv"
+            fr_csv.write_text(
+                "Handle,Title,Body (HTML),Vendor,Type,Tags,Published,Option1 Name,Option1 Value,Option2 Name,Option2 Value,Variant SKU,Variant Price,Image Src,Image Position,Image Alt Text\n"
+                'plaque-prenom,"Plaque Prénom Personnalisée","<p>Format 20 × 10 cm.</p>",MaBoutique,Déco,"cadeau",FALSE,Style,Classique,Couleur,Orange,FR-1,29.99,https://cdn.fr/hero.jpg,1,"Plaque Orange"\n'
+                'plaque-prenom,,,,,,,Style,Moderne,Couleur,Beige,FR-2,29.99,https://cdn.fr/2.jpg,2,"Plaque Beige"\n',
+                encoding="utf-8",
+            )
+            e_fr, w_fr, _ = validate_store_csv(fr_csv, target_locale="fr")
+            self.assertEqual(e_fr, [], e_fr)
+            self.assertEqual(w_fr, [], w_fr)
+
+            # Unrecognized locale emits explicit warning instead of silently skipping
+            _, w_unk, _ = validate_store_csv(de_csv, target_locale="klingon")
+            self.assertTrue(any("Unrecognized --target-locale" in w for w in w_unk), w_unk)
+
+            # 3. Partially translated ZIP: layer.title translated, but individuation_text.title / base_option.text / schema.label forgotten -> MUST catch!
+            partial_doc = {
+                "type": "pixozy_artwork_template_export",
+                "version": 1,
+                "artwork": {
+                    "id": "art-partial",
+                    "name": "Partial DE",
+                    "width": 1000,
+                    "high": 1000,
+                    "templates": [{
+                        "id": 1, "tid": 1, "name": "Default",
+                        "layers": [
+                            {
+                                "id": 101, "index_layer": 2, "visible": True, "title": "Wunschname", "type": "text",
+                                "tools": {"type": "text", "left": 200, "top": 400, "width": 500, "height": 100, "text": "LUKAS"},
+                                "property": {
+                                    "base_text": {"renderToCanvas": True, "previewShow": True},
+                                    "individuation_text": {"title": "Front Name", "option": 1},
+                                },
+                            },
+                            {
+                                "id": 102, "index_layer": 1, "visible": True, "title": "Druckfarbe", "type": "option",
+                                "tools": {"type": "option", "left": 0, "top": 0, "width": 0, "height": 0},
+                                "property": {
+                                    "base_option": {
+                                        "text": "Print Color",
+                                        "category": {
+                                            "valueDefault": 1,
+                                            "apidata": [{"id": 1, "name": "Rot"}, {"id": 2, "name": "Beige"}],
+                                        },
+                                    },
+                                },
+                            },
+                        ],
+                    }],
+                },
+                "pixozy": {
+                    "id": "art-partial", "name": "Partial DE",
+                    "schema": {
+                        "version": 1, "name": "Partial DE",
+                        "mockup": {"url": "https://assets.getpixozy.com/m.png", "width": 1000, "height": 1000},
+                        "layers": [
+                            {"id": "101", "type": "text", "label": "Front Name"},
+                            {"id": "102", "type": "option", "label": "Print Color"},
+                        ],
+                    },
+                },
+            }
+            zp_part = t / "partial.zip"
+            with zipfile.ZipFile(zp_part, "w") as zf:
+                zf.writestr("artwork.json", json.dumps(partial_doc))
+            ep, wp, sp = validate_zip(zp_part, target_locale="Deutsch")
+            self.assertEqual(ep, [], ep)
+            self.assertEqual(sp["target_locale"], "de")
+            self.assertTrue(any("individuation_text.title='Front Name'" in w for w in wp), wp)
+            self.assertTrue(any("base_option.text='Print Color'" in w for w in wp), wp)
+            # Native German cognate 'Beige' must NOT trigger option-value false positive
+            self.assertFalse(any("['Beige']" in w for w in wp), wp)
+
+            # 4. Canonical schema export honors --target-locale & exposes both new risk_counts keys
+            zp_canon = t / "canon_de.zip"
+            canon_doc = {
+                "version": 1, "name": "Canon DE",
+                "mockup": {"url": "https://assets.getpixozy.com/m.png", "width": 800, "height": 800},
+                "layers": [{"id": "1", "type": "text", "label": "Front Name"}],
+            }
+            with zipfile.ZipFile(zp_canon, "w") as zf:
+                zf.writestr("artwork.json", json.dumps(canon_doc))
+            ec, wc, sc = validate_zip(zp_canon, target_locale="de")
+            self.assertEqual(ec, [], ec)
+            self.assertTrue(any("Front Name" in w and "untranslated English" in w for w in wc), wc)
+            self.assertIn("missing_locale_glyphs", sc["compatibility"]["risk_counts"])
+            self.assertEqual(sc["compatibility"]["risk_counts"]["untranslated_buyer_labels"], 1)
 
 
 if __name__ == "__main__":

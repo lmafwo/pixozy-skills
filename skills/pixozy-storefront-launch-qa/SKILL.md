@@ -1,7 +1,7 @@
 ---
 name: pixozy-storefront-launch-qa
 metadata:
-  version: "2.2.0"
+  version: "2.3.0"
   repository: "https://github.com/lmafwo/pixozy-skills"
 description: >-
   End-to-end POD product launch, store CSV generation/validation, Chrome admin
@@ -17,7 +17,7 @@ description: >-
   picture-in-picture preview).
 ---
 
-# Pixozy Storefront Launch & Visual QA (`v2.2.0`)
+# Pixozy Storefront Launch & Visual QA (`v2.3.0`)
 
 Launch personalized POD products from a **reference product URL** to a **verified live storefront** across **Shopify, Shoplazza (店匠), and Shopline** — pairing seamlessly with **`pixozy-pod-model-builder`** and the **Pixozy Tools** Chrome extension.
 
@@ -41,21 +41,24 @@ Read:
 - Universal CSV, copywriting, image order & multi-platform rules: [`references/01-universal-store-csv-contract.md`](./references/01-universal-store-csv-contract.md)
 - Pixozy Tools export, Campaign print-area sizing & 6-point visual QA: [`references/02-pixozy-tools-campaign-and-visual-qa.md`](./references/02-pixozy-tools-campaign-and-visual-qa.md)
 - Export compatibility report, Size×Color×Length matrix QA & 4-stage bug triage: [`references/03-export-compatibility-and-bug-triage.md`](./references/03-export-compatibility-and-bug-triage.md)
+- Cross-language & minor-language localization (`EN → DE / FR / ES / IT / PT / NL / PL / JA / KO / AR / HE`): [`references/04-multilingual-localization-guide.md`](./references/04-multilingual-localization-guide.md)
 
 ---
 
 ### Phase 2: Copywriting, Image Optimization & Universal Store CSV
 Generate a **Shopify-compatible Product CSV** (universally importable into **Shopify, Shoplazza / 店匠, and Shopline**):
-1. **Copywriting Optimization (文案优化)**:
-   - Rewrite Title, emotional hook, selling bullets, material/size/care specs, and personalization guide cleanly for the merchant's own brand.
+1. **Copywriting Optimization & Minor-Language Localization (文案优化与小语种本地化)**:
+   - Rewrite Title, emotional hook, selling bullets, material/size/care specs, and personalization guide cleanly for the merchant's own brand **in the merchant's target store language** (e.g., reference site is English while store operates in **German `de`, French `fr`, Spanish `es`, Italian `it`, Dutch `nl`, Portuguese `pt`, Polish `pl`, Japanese `ja`**, etc.).
+   - Follow [`references/04-multilingual-localization-guide.md`](./references/04-multilingual-localization-guide.md): translate `Title`, `Body (HTML)`, `Option1..3 Name/Value`, `Image Alt Text`, `Tags`, convert US inches to **metric `cm`** for EU/JP markets, keep CSV headers & `Published` (`TRUE`/`FALSE`) in English, and ALWAYS use **ASCII dot decimal prices (`29.99`, NEVER `29,99`)**!
    - **Zero Competitor Leaks**: Strip ALL competitor brand names, competitor URLs (`gossby.com`, `duckbe.com`, `macorner.co`, etc.), competitor SKUs, and watermarked images from `Title`, `Vendor`, `Body (HTML)`, `Tags`, and `Image Src`.
 2. **Image Optimization & Strict Gallery Ordering (图片优化与排序铁律)**:
    - **`Image Position = 1` MUST be a finished personalized hero showcase photo** (e.g., completed name sign / embroidered blanket / embroidered socks).
    - **NEVER put a blank preview base, flat template, or transparent canvas at `Image Position = 1`!** Keep blank preview mockups inside the Pixozy ZIP or Campaign mockup config, NOT as the store's hero card image.
    - Use high-resolution clean URLs (avoid `_small` / `width=200` thumbnails); keep `Image Position` contiguous (`1, 2, 3...`) and map `Variant Image` accurately to each color/style variant.
-3. **Run Automated CSV Pre-Flight Validation BEFORE Importing**:
+3. **Run Automated CSV Pre-Flight Validation BEFORE Importing** (pass `--target-locale de` etc. when launching on a non-English store!):
    ```bash
    python3 scripts/validate_store_csv.py ./product-import.csv \
+     --target-locale de \
      --competitor-domains gossby.com,duckbe.com \
      --competitor-brands Gossby,Duckbe \
      --check-images
@@ -79,7 +82,8 @@ When controlling Chrome to upload into **Shopify / Shoplazza (店匠) / Shopline
 ### Phase 4: Pixozy Tools Export & Campaign (`营销活动`) Configuration
 1. **Design Model Preparation**:
    - Export the customization model ZIP via **Pixozy Tools Chrome extension** (or author/adapt one using `pixozy-pod-model-builder`).
-   - Always run `../pixozy-pod-model-builder/scripts/diagnose_and_fix_pixozy_zip.py <model.zip> --fix --out <model-fixed.zip>` BEFORE importing into Pixozy Admin and check its **`📋 导出兼容性与风险评估`** (`READY` / `NEEDS_REVIEW` / `BLOCKED`) to catch:
+   - Always run `../pixozy-pod-model-builder/scripts/diagnose_and_fix_pixozy_zip.py <model.zip> [--target-locale de] --fix --out <model-fixed.zip>` BEFORE importing into Pixozy Admin and check its **`📋 导出兼容性与风险评估`** (`READY` / `NEEDS_REVIEW` / `BLOCKED`) to catch:
+     - **Minor-language font glyph gaps (`ÄÖÜß`, `éèçà`, `ñ`, `łśż`, CJK/RTL)** and untranslated English buyer-form labels/options when `--target-locale` is set (also enable the store's language in **Pixozy Admin → Settings → Storefront Languages** for Pixozy's 14 built-in UI languages!)
      - Extra leaked `Template` options (hidden-control slot mismatch) or exposed internal/variant-mapping fields (`Size (map theo variant)`, `Name Size (...)`) and duplicate visible buyer inputs
      - Broken `dependsOnLayerId` / option values or unwired color/visual options that fail to update the preview when switched
      - Overlapping text layers with identical conditions (text ghosting/doubling) or lost outer strokes (`strokeWidth: 0`)
@@ -121,5 +125,6 @@ Open **both** the **original reference product URL** and **your live storefront 
 | [`references/01-universal-store-csv-contract.md`](./references/01-universal-store-csv-contract.md) | Universal Shopify-compatible CSV schema for Shopify, Shoplazza (店匠) & Shopline, copy/image optimization rules, gallery ordering, competitor leak checks |
 | [`references/02-pixozy-tools-campaign-and-visual-qa.md`](./references/02-pixozy-tools-campaign-and-visual-qa.md) | Pixozy Tools Chrome export workflow, Campaign print-area sizing & Mode A/B anti-PiP rules, visual effects ledger, and 6-point side-by-side QA checklist |
 | [`references/03-export-compatibility-and-bug-triage.md`](./references/03-export-compatibility-and-bug-triage.md) | Export Compatibility Risk Gate, 3×3×4 Size×Color×Length Matrix QA, complex nested/character-slot & couple-set checklists, 4-stage attribution triage, and privacy-redacted Bug Report template |
-| [`scripts/validate_store_csv.py`](./scripts/validate_store_csv.py) | Zero-dependency CSV pre-flight validator (hero image Position 1 guard, blank-base leak detection, gallery sequence, variants/pricing, competitor leak scan, optional `--check-images`) |
+| [`references/04-multilingual-localization-guide.md`](./references/04-multilingual-localization-guide.md) | Cross-language & minor-language launch playbook (`EN → DE/FR/ES/IT/PT/NL/PL/JA/KO/AR/HE`), Pixozy 14-language storefront packs, safe-vs-forbidden JSON translation table, bundled font diacritic checks, and metric/price rules |
+| [`scripts/validate_store_csv.py`](./scripts/validate_store_csv.py) | Zero-dependency CSV pre-flight validator (hero image Position 1 guard, blank-base leak detection, gallery sequence, variants/pricing, `--target-locale` translation/metric/comma-decimal checks, competitor leak scan, optional `--check-images`) |
 | `../pixozy-pod-model-builder/` | Companion skill for building, diagnosing, and auto-fixing Pixozy customization model ZIPs |

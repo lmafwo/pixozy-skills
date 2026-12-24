@@ -2,6 +2,21 @@
 
 All notable changes to `pixozy-skills` will be documented in this file.
 
+## [2.3.0] - 2026-12-24
+
+### Added
+- **Cross-Language & Minor-Language Localization Playbook (`skills/pixozy-storefront-launch-qa/references/04-multilingual-localization-guide.md`)**:
+  - End-to-end guide for adapting English reference products (Gossby, Duckbe, Macorner, etc.) to non-English/minor-language stores (**German `de`, French `fr`, Spanish `es`, Italian `it`, Portuguese `pt`, Dutch `nl`, Polish `pl`, Japanese `ja`, Korean `ko`, `zh-CN`/`zh-TW`, Arabic `ar` RTL, Hebrew `he` RTL**), aligned with Pixozy's 14 native storefront language packs (`Settings → Storefront Languages`).
+  - Safe-vs-Forbidden translation matrix for Pixozy model JSON (translate buyer labels/options/sample text; NEVER touch IDs, engine enums, ASCII asset paths, or `{当前上传图片}` AI tokens), +25–35% European text-expansion layout buffer, and locale-specific storefront QA test strings (`MÜLLER`, `STRAẞE`, `CHLOÉ`, `MICHAŁ`, etc.).
+- **Automated `--target-locale` Localization Audits in Both Validators**:
+  - `skills/pixozy-pod-model-builder/scripts/validate_pixozy_zip.py` & `diagnose_and_fix_pixozy_zip.py`: Added zero-dependency binary **SFNT/WOFF `cmap` (Format 4 + Format 12) Unicode glyph coverage checker** (`check_font_locale_glyphs`) to catch bundled TTF/OTF/WOFF fonts missing required target-locale diacritics/scripts (e.g. `ÄÖÜäöüß` for `de`, `ąćęłńóśźż` for `pl`) BEFORE merchants hit `□□` tofu boxes, plus untranslated English buyer-label/option checks and compatibility risk counters (`missing_locale_glyphs`, `untranslated_buyer_labels`).
+  - `skills/pixozy-storefront-launch-qa/scripts/validate_store_csv.py`: Added `--target-locale` checks for untranslated English copy/option names/option values, imperial-only inches without metric `cm` on EU/JP/CN markets, and explicit error diagnostics for European comma-decimal prices (`29,99` → must use `29.99` in CSV).
+
+### Fixed (v2.3.0 Deep Review Hardening)
+- Audited all buyer-rendered label fields (`individuation_text.title`, `base_option.text`, `clipart.title`, `pixozy.schema.layers[].label`, etc.) in addition to `layer.title`, plus added `--target-locale` support and full `risk_counts` keys to standalone `canonical_pixozy_schema` exports.
+- Excluded legitimate native European cognates (`Beige`, `Orange`, DE/NL `Gold`/`Pink`, FR/DE/NL `Style`/`Type`) from English-leftover false positives across both CSV and ZIP validators.
+- Added language-name alias normalization (`german`/`deutsch` → `de`, `french`/`français` → `fr`, `japanese`/`日本語` → `ja`, etc.) and explicit warnings on unrecognized `--target-locale` values so checks never silently skip.
+
 ## [2.2.0] - 2026-12-23
 
 ### Added

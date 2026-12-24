@@ -401,6 +401,8 @@ def _print_report(
                 "size_default_mismatches": "多规格 Size 默认值冲突",
                 "preview_occlusion_or_pip": "预览遮挡或画中画缩放异常",
                 "external_fonts": "第三方外部字体风险",
+                "missing_locale_glyphs": "目标语种字体缺字(□□风险)",
+                "untranslated_buyer_labels": "前台买家标签/选项未翻译",
             }
             risk_str = "、".join(f"{risk_labels.get(k, k)}={v}" for k, v in active_risks)
             print(f"  • 风险项汇总: {risk_str}")
@@ -429,6 +431,11 @@ def main(argv: Optional[List[str]] = None) -> int:
         help="With --fix, also hide visible single-option layers that have a valid defaultOptionId and no fee/toggle",
     )
     parser.add_argument("--check-remote-fonts", action="store_true", help="Send HTTP HEAD requests to verify external font URLs")
+    parser.add_argument(
+        "--target-locale",
+        default="",
+        help="Target store language (e.g. de, fr, es, it, pt, nl, pl, ja, ko, zh-CN, ar, he) to audit bundled font glyph coverage and untranslated buyer labels",
+    )
     parser.add_argument("--json", action="store_true", help="Output structured JSON report")
     parser.add_argument("--version", action="store_true", help="Show current Pixozy Skills version")
     parser.add_argument("--check-update", action="store_true", help="Check GitHub for newer Pixozy Skills releases")
@@ -459,7 +466,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 2
 
     zp = Path(args.zip_path)
-    errors, warnings, summary = validate_zip(zp, check_remote_fonts=args.check_remote_fonts)
+    target_loc = args.target_locale or None
+    errors, warnings, summary = validate_zip(zp, check_remote_fonts=args.check_remote_fonts, target_locale=target_loc)
 
     fixes: Optional[List[str]] = None
     fixed_out: Optional[Path] = None
@@ -470,7 +478,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     if args.fix:
         out_path = Path(args.out) if args.out else zp.with_name(f"{zp.stem}-fixed.zip")
         fixes, fixed_out = fix_pixozy_zip(zp, out_path, hide_single_option=args.hide_single_option)
-        post_errors, post_warnings, post_summary = validate_zip(fixed_out, check_remote_fonts=args.check_remote_fonts)
+        post_errors, post_warnings, post_summary = validate_zip(
+            fixed_out, check_remote_fonts=args.check_remote_fonts, target_locale=target_loc
+        )
 
     if args.json:
         payload = {

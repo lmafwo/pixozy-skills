@@ -114,6 +114,77 @@ ALLOWED_ORDERED_KEYS = {
 FONT_EXTENSIONS = {".ttf", ".otf", ".woff", ".woff2"}
 VALID_SFNT_FLAVORS = {b"\x00\x01\x00\x00", b"OTTO", b"true", b"typ1"}
 
+LOCALE_REQUIRED_CHARS: Dict[str, str] = {
+    "de": "ÄÖÜäöüß",
+    "fr": "ÉÈÊÀÇéèêëàâçùîô",
+    "es": "ÁÉÍÓÚÑáéíóúñ",
+    "it": "ÀÈÉÌÒÙàèéìòù",
+    "pt": "ÁÂÃÀÉÊÍÓÔÕÚÇáâãàéêíóôõúç",
+    "nl": "ÉËÏÖÜéëïöü",
+    "pl": "ĄĆĘŁŃÓŚŹŻąćęłńóśźż",
+    "ja": "あいうえおアイウエオ",
+    "ko": "가나다라마",
+    "zh-CN": "的一是在不了",
+    "zh-TW": "的一是在不了繁體",
+    "ar": "ابتثجح",
+    "he": "אבגדהו",
+}
+RTL_LOCALES = {"ar", "he"}
+SUPPORTED_STOREFRONT_LOCALES = {"en"} | set(LOCALE_REQUIRED_CHARS.keys())
+LOCALE_ALIASES: Dict[str, str] = {
+    "english": "en", "英语": "en",
+    "german": "de", "deutsch": "de", "德语": "de",
+    "french": "fr", "français": "fr", "francais": "fr", "法语": "fr",
+    "spanish": "es", "español": "es", "espanol": "es", "西班牙语": "es",
+    "italian": "it", "italiano": "it", "意大利语": "it",
+    "portuguese": "pt", "português": "pt", "portugues": "pt", "葡萄牙语": "pt",
+    "dutch": "nl", "nederlands": "nl", "荷兰语": "nl",
+    "polish": "pl", "polski": "pl", "波兰语": "pl",
+    "japanese": "ja", "jp": "ja", "日本語": "ja", "日语": "ja",
+    "korean": "ko", "kr": "ko", "한국어": "ko", "韩语": "ko",
+    "arabic": "ar", "العربية": "ar", "阿拉伯语": "ar",
+    "hebrew": "he", "עברית": "he", "希伯来语": "he",
+    "chinese": "zh-CN", "简体中文": "zh-CN", "中文": "zh-CN",
+    "繁体中文": "zh-TW", "繁體中文": "zh-TW",
+}
+LOCALE_COGNATE_OPTION_VALUES: Dict[str, Set[str]] = {
+    "de": {"beige", "orange", "gold", "pink"},
+    "fr": {"beige", "orange"},
+    "es": {"beige"},
+    "it": {"beige"},
+    "pt": {"beige"},
+    "nl": {"beige", "orange", "gold", "pink"},
+    "pl": {"beige"},
+}
+UNTRANSLATED_EN_BUYER_LABEL_RE = re.compile(
+    r"^(?:front\s+name|back\s+name|custom\s+name|your\s+name|enter\s+(?:your\s+)?name|"
+    r"custom\s+text|top\s+text|bottom\s+text|choose\s+(?:style|color|colour|font|size)|"
+    r"select\s+(?:style|color|colour|font|size)|print\s+color|thread\s+color|blanket\s+color|sock\s+color|"
+    r"upload\s+(?:your\s+)?(?:face\s+)?(?:photo|image)|size|color|colour|font|date|anniversary\s+date|couple\s+names?)$",
+    re.IGNORECASE,
+)
+UNTRANSLATED_EN_OPTION_VALUE_SET = {
+    "small", "medium", "large", "extra small", "extra large",
+    "red", "blue", "pink", "white", "black", "green", "yellow", "purple", "orange", "beige", "gold", "silver",
+}
+
+
+def normalize_locale(raw: Optional[str]) -> Optional[str]:
+    if not raw or not raw.strip():
+        return None
+    s = raw.strip().replace("_", "-")
+    low = s.lower()
+    if low in LOCALE_ALIASES:
+        return LOCALE_ALIASES[low]
+    if low in ("zh", "zh-cn", "zh-hans", "zh-sg"):
+        return "zh-CN"
+    if low in ("zh-tw", "zh-hk", "zh-hant"):
+        return "zh-TW"
+    base = low.split("-", 1)[0]
+    if base in SUPPORTED_STOREFRONT_LOCALES:
+        return base
+    return s
+
 
 def is_finite_num(v: Any) -> bool:
     return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
@@ -229,6 +300,117 @@ def validate_font_bytes(data: bytes) -> Optional[str]:
         return None
 
     return f"unrecognized font signature {sig!r}"
+
+
+def _extract_cmap_bytes(data: bytes) -> Optional[bytes]:
+    """Return raw SFNT cmap table bytes from TTF/OTF/TTC/WOFF, or None if unsupported (e.g. WOFF2)."""
+    if len(data) < 12:
+        return None
+    sig = data[:4]
+    if sig in VALID_SFNT_FLAVORS or sig == b"ttcf":
+        base = 0
+        if sig == b"ttcf":
+            if len(data) < 16:
+                return None
+            base = struct.unpack_from(">I", data, 12)[0]
+        if base + 12 > len(data):
+            return None
+        num_tables = struct.unpack_from(">H", data, base + 4)[0]
+        if base + 12 + num_tables * 16 > len(data):
+            return None
+        for i in range(num_tables):
+            tag, _chk, off, length = struct.unpack_from(">4sIII", data, base + 12 + i * 16)
+            if tag == b"cmap" and off + length <= len(data):
+                return data[off : off + length]
+        return None
+    if sig == b"wOFF":
+        if len(data) < 44:
+            return None
+        num_tables = struct.unpack_from(">H", data, 12)[0]
+        if 44 + num_tables * 20 > len(data):
+            return None
+        for i in range(num_tables):
+            tag, off, comp_len, orig_len, _chk = struct.unpack_from(">4sIIII", data, 44 + i * 20)
+            if tag == b"cmap" and off + comp_len <= len(data):
+                raw = data[off : off + comp_len]
+                try:
+                    return zlib.decompress(raw) if comp_len < orig_len else raw
+                except zlib.error:
+                    return None
+        return None
+    return None
+
+
+def _cmap_contains_codepoint(cmap: bytes, cp: int) -> bool:
+    """Check if any Unicode subtable (Format 4 or Format 12) in SFNT cmap maps codepoint cp to a non-zero glyph."""
+    if len(cmap) < 4:
+        return False
+    num_subtables = struct.unpack_from(">H", cmap, 2)[0]
+    if 4 + num_subtables * 8 > len(cmap):
+        return False
+
+    for i in range(num_subtables):
+        plat_id, enc_id, sub_off = struct.unpack_from(">HHI", cmap, 4 + i * 8)
+        if not (plat_id == 0 or (plat_id == 3 and enc_id in (1, 10))):
+            continue
+        if sub_off + 2 > len(cmap):
+            continue
+        fmt = struct.unpack_from(">H", cmap, sub_off)[0]
+        if fmt == 4 and cp <= 0xFFFF and sub_off + 14 <= len(cmap):
+            seg_count_x2 = struct.unpack_from(">H", cmap, sub_off + 6)[0]
+            seg_count = seg_count_x2 // 2
+            end_off = sub_off + 14
+            start_off = end_off + seg_count_x2 + 2
+            delta_off = start_off + seg_count_x2
+            range_off = delta_off + seg_count_x2
+            if range_off + seg_count_x2 > len(cmap):
+                continue
+            for s in range(seg_count):
+                end_code = struct.unpack_from(">H", cmap, end_off + s * 2)[0]
+                if cp > end_code:
+                    continue
+                start_code = struct.unpack_from(">H", cmap, start_off + s * 2)[0]
+                if cp < start_code:
+                    break
+                if start_code == 0xFFFF and end_code == 0xFFFF:
+                    break
+                id_delta = struct.unpack_from(">h", cmap, delta_off + s * 2)[0]
+                id_range_pos = range_off + s * 2
+                id_range = struct.unpack_from(">H", cmap, id_range_pos)[0]
+                if id_range == 0:
+                    glyph_id = (cp + id_delta) & 0xFFFF
+                else:
+                    glyph_pos = id_range_pos + id_range + (cp - start_code) * 2
+                    if glyph_pos + 2 > len(cmap):
+                        continue
+                    glyph_id = struct.unpack_from(">H", cmap, glyph_pos)[0]
+                    if glyph_id != 0:
+                        glyph_id = (glyph_id + id_delta) & 0xFFFF
+                if glyph_id != 0:
+                    return True
+        elif fmt == 12 and sub_off + 16 <= len(cmap):
+            num_groups = struct.unpack_from(">I", cmap, sub_off + 12)[0]
+            if sub_off + 16 + num_groups * 12 > len(cmap):
+                continue
+            for g in range(num_groups):
+                s_cp, e_cp, s_gid = struct.unpack_from(">III", cmap, sub_off + 16 + g * 12)
+                if s_cp <= cp <= e_cp:
+                    if s_gid + (cp - s_cp) != 0:
+                        return True
+                    break
+    return False
+
+
+def check_font_locale_glyphs(data: bytes, target_locale: str) -> Optional[List[str]]:
+    """Return list of missing required characters for target_locale, or None if cmap cannot be inspected (e.g. WOFF2)."""
+    req_chars = LOCALE_REQUIRED_CHARS.get(target_locale)
+    if not req_chars:
+        return []
+    cmap = _extract_cmap_bytes(data)
+    if cmap is None:
+        return None
+    missing = [ch for ch in req_chars if not _cmap_contains_codepoint(cmap, ord(ch))]
+    return missing
 
 
 def read_image_dimensions(data: bytes) -> Optional[Tuple[int, int]]:
@@ -779,6 +961,7 @@ def validate_template(
     canvas_w: Optional[float] = None,
     canvas_h: Optional[float] = None,
     opaque_zip_assets: Optional[Dict[str, bool]] = None,
+    target_locale: Optional[str] = None,
 ) -> Tuple[List[str], List[str], int]:
     prefix = f"Template[{t_idx}] " if total_templates > 1 else ""
     if not isinstance(tpl, dict):
@@ -1676,6 +1859,69 @@ def validate_template(
         ):
             uncond_visible_inputs.setdefault((ltype, title.strip().lower()), []).append(lid_s)
 
+        # Target-locale buyer-facing label & option translation audit (v2.3.0 — inspect ALL buyer-rendered label fields!)
+        if target_locale and target_locale.lower() != "en" and l.get("visible") is not False and prim not in eff_h and not is_shared:
+            is_buyer_field = (
+                (ltype == "option")
+                or (ltype in ("text", "paragraph") and is_editable_input)
+                or (ltype == "image" and _as_dict(prop.get("individuation_image")).get("option") in (1, 2, 3))
+                or (ltype == "calendar")
+            )
+            if is_buyer_field:
+                label_candidates: List[Tuple[str, str]] = []
+                if title.strip():
+                    label_candidates.append(("title", title.strip()))
+                if ltype == "text":
+                    it_title = _as_dict(prop.get("individuation_text")).get("title")
+                    if isinstance(it_title, str) and it_title.strip():
+                        label_candidates.append(("individuation_text.title", it_title.strip()))
+                elif ltype == "paragraph":
+                    ip_title = _as_dict(prop.get("individuation_paragraph")).get("title")
+                    if isinstance(ip_title, str) and ip_title.strip():
+                        label_candidates.append(("individuation_paragraph.title", ip_title.strip()))
+                elif ltype == "option":
+                    bo_text = _as_dict(prop.get("base_option")).get("text")
+                    if isinstance(bo_text, str) and bo_text.strip():
+                        label_candidates.append(("base_option.text", bo_text.strip()))
+                elif ltype == "image":
+                    for subk in ("individuation_image", "clipart", "clipartGroup"):
+                        st_val = _as_dict(prop.get(subk)).get("title")
+                        if isinstance(st_val, str) and st_val.strip():
+                            label_candidates.append((f"{subk}.title", st_val.strip()))
+                if isinstance(sl_l, dict) and isinstance(sl_l.get("label"), str) and sl_l["label"].strip():
+                    label_candidates.append(("pixozy.schema.label", sl_l["label"].strip()))
+
+                untrans_label_hits: List[str] = []
+                seen_hit_vals: Set[str] = set()
+                for field_src, val_str in label_candidates:
+                    if UNTRANSLATED_EN_BUYER_LABEL_RE.match(val_str):
+                        dedup_key = f"{field_src}={val_str.lower()}"
+                        if dedup_key not in seen_hit_vals:
+                            seen_hit_vals.add(dedup_key)
+                            untrans_label_hits.append(f"{field_src}={val_str!r}")
+                if untrans_label_hits:
+                    warnings.append(
+                        f"{prefix}Layer {lid_s} ({title}): visible buyer-facing label ({', '.join(untrans_label_hits)}) "
+                        f"appears untranslated English for target locale '{target_locale}'!"
+                    )
+            if ltype == "option":
+                cognate_vals = LOCALE_COGNATE_OPTION_VALUES.get(target_locale, set())
+                bo_opts = _as_dict(_as_dict(prop.get("base_option")).get("category")).get("apidata")
+                if isinstance(bo_opts, list):
+                    untrans_vals = [
+                        str(item["name"])
+                        for item in bo_opts
+                        if isinstance(item, dict)
+                        and isinstance(item.get("name"), str)
+                        and item["name"].strip().lower() in UNTRANSLATED_EN_OPTION_VALUE_SET
+                        and item["name"].strip().lower() not in cognate_vals
+                    ]
+                    if untrans_vals:
+                        warnings.append(
+                            f"{prefix}Layer {lid_s} ({title}): visible option choices {untrans_vals[:5]} appear untranslated English "
+                            f"for target locale '{target_locale}'!"
+                        )
+
         if ltype == "option":
             bo = _as_dict(prop.get("base_option"))
             bo_cat = _as_dict(bo.get("category"))
@@ -1735,10 +1981,23 @@ def validate_template(
     return preview_only_layers, production_layers, len(layers)
 
 
-def validate_zip(zip_path: Path, check_remote_fonts: bool = False) -> Tuple[List[str], List[str], Dict[str, Any]]:
+def validate_zip(
+    zip_path: Path,
+    check_remote_fonts: bool = False,
+    target_locale: Optional[str] = None,
+) -> Tuple[List[str], List[str], Dict[str, Any]]:
     errors: List[str] = []
     warnings: List[str] = []
-    summary: Dict[str, Any] = {"skill_version": read_skill_version()}
+    norm_locale = normalize_locale(target_locale)
+    if norm_locale and norm_locale not in SUPPORTED_STOREFRONT_LOCALES:
+        warnings.append(
+            f"Unrecognized --target-locale {target_locale!r} — font glyph coverage check skipped "
+            f"(supported Pixozy locales: {', '.join(sorted(SUPPORTED_STOREFRONT_LOCALES))})"
+        )
+    summary: Dict[str, Any] = {
+        "skill_version": read_skill_version(),
+        **({"target_locale": norm_locale} if norm_locale else {}),
+    }
 
     if not zip_path.is_file():
         return [f"File not found: {zip_path}"], warnings, summary
@@ -1837,6 +2096,33 @@ def validate_zip(zip_path: Path, check_remote_fonts: bool = False) -> Tuple[List
                                 )
                 if ltype in ("calendar", "aiPreview", "multiImage", "neon", "scrabble"):
                     detected_schema_comps.add(ltype)
+                if norm_locale and norm_locale.lower() != "en":
+                    prim_s = PRIMARY_SLOT_BY_LAYER_TYPE.get(ltype)
+                    hc_set = {s for s in (hc if isinstance(hc, list) else []) if isinstance(s, str)}
+                    if prim_s not in hc_set and not sl.get("sharedSourceLayerId"):
+                        s_label = str(sl.get("label") or "").strip()
+                        if s_label and UNTRANSLATED_EN_BUYER_LABEL_RE.match(s_label):
+                            warnings.append(
+                                f"Layer {sl.get('id')} ({s_label}): visible buyer-facing label (pixozy.schema.label={s_label!r}) "
+                                f"appears untranslated English for target locale '{norm_locale}'!"
+                            )
+                        if ltype == "option":
+                            cognate_vals = LOCALE_COGNATE_OPTION_VALUES.get(norm_locale, set())
+                            s_opts = _as_dict(_as_dict(sl.get("config")).get("option")).get("options")
+                            if isinstance(s_opts, list):
+                                bad_o = [
+                                    str(o["name"])
+                                    for o in s_opts
+                                    if isinstance(o, dict)
+                                    and isinstance(o.get("name"), str)
+                                    and o["name"].strip().lower() in UNTRANSLATED_EN_OPTION_VALUE_SET
+                                    and o["name"].strip().lower() not in cognate_vals
+                                ]
+                                if bad_o:
+                                    warnings.append(
+                                        f"Layer {sl.get('id')} ({s_label}): visible option choices {bad_o[:5]} appear untranslated English "
+                                        f"for target locale '{norm_locale}'!"
+                                    )
             all_s_msgs = errors + warnings
             summary["compatibility"] = {
                 "status": "BLOCKED" if errors else ("NEEDS_REVIEW" if warnings else "READY"),
@@ -1851,6 +2137,8 @@ def validate_zip(zip_path: Path, check_remote_fonts: bool = False) -> Tuple[List
                     "size_default_mismatches": 0,
                     "preview_occlusion_or_pip": 0,
                     "external_fonts": 0,
+                    "missing_locale_glyphs": sum(1 for m in all_s_msgs if "missing-glyph boxes" in m),
+                    "untranslated_buyer_labels": sum(1 for m in all_s_msgs if "appear untranslated English" in m or "appears untranslated English" in m),
                 },
             }
             return errors, warnings, summary
@@ -1885,6 +2173,14 @@ def validate_zip(zip_path: Path, check_remote_fonts: bool = False) -> Tuple[List
                 font_err = validate_font_bytes(fbytes)
                 if font_err:
                     errors.append(f"Invalid or corrupt font file /{entry_key}: {font_err}")
+                elif norm_locale and norm_locale in LOCALE_REQUIRED_CHARS:
+                    missing_glyphs = check_font_locale_glyphs(fbytes, norm_locale)
+                    if missing_glyphs:
+                        sample = "".join(missing_glyphs[:12])
+                        warnings.append(
+                            f"Bundled font /{entry_key} is missing {len(missing_glyphs)} required '{norm_locale}' glyph(s) "
+                            f"({sample}) — localized buyer names/text may render as missing-glyph boxes (□□)!"
+                        )
             elif ext in (".jpg", ".jpeg"):
                 opaque_zip_assets[entry_key] = True
             elif ext == ".png":
@@ -2009,6 +2305,7 @@ def validate_zip(zip_path: Path, check_remote_fonts: bool = False) -> Tuple[List
                 canvas_w=canvas_w,
                 canvas_h=canvas_h,
                 opaque_zip_assets=opaque_zip_assets,
+                target_locale=norm_locale,
             )
             all_preview_only.extend(prev_only)
             all_production.extend(prod_only)
@@ -2095,6 +2392,8 @@ def validate_zip(zip_path: Path, check_remote_fonts: bool = False) -> Tuple[List
                 "size_default_mismatches": sum(1 for m in all_msgs if "size default mismatch" in m),
                 "preview_occlusion_or_pip": sum(1 for m in all_msgs if "placed ABOVE editable text" in m or "picture-in-picture" in m),
                 "external_fonts": sum(1 for m in all_msgs if "external third-party font URL" in m),
+                "missing_locale_glyphs": sum(1 for m in all_msgs if "missing-glyph boxes" in m),
+                "untranslated_buyer_labels": sum(1 for m in all_msgs if "appear untranslated English" in m or "appears untranslated English" in m),
             },
         }
 
@@ -2105,22 +2404,36 @@ def main():
     args = sys.argv[1:]
     if not args:
         print(f"Pixozy Skills v{read_skill_version()} — ZIP Contract Validator")
-        print("Usage: python3 validate_pixozy_zip.py [--version] [--check-remote-fonts] <model.zip> [more.zip ...]")
+        print("Usage: python3 validate_pixozy_zip.py [--version] [--check-remote-fonts] [--target-locale <de|fr|...>] <model.zip> [more.zip ...]")
         sys.exit(2)
     if "--version" in args:
         print(f"pixozy-pod-model-builder v{read_skill_version()} ({SKILL_REPO_URL})")
         sys.exit(0)
 
-    check_remote_fonts = "--check-remote-fonts" in args
-    zip_args = [a for a in args if not a.startswith("--")]
+    check_remote_fonts = False
+    target_locale: Optional[str] = None
+    zip_args: List[str] = []
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a == "--check-remote-fonts":
+            check_remote_fonts = True
+        elif a == "--target-locale" and i + 1 < len(args):
+            target_locale = args[i + 1]
+            i += 1
+        elif a.startswith("--target-locale="):
+            target_locale = a.split("=", 1)[1]
+        elif not a.startswith("--"):
+            zip_args.append(a)
+        i += 1
     if not zip_args:
-        print("Usage: python3 validate_pixozy_zip.py [--check-remote-fonts] <model.zip> [more.zip ...]")
+        print("Usage: python3 validate_pixozy_zip.py [--check-remote-fonts] [--target-locale <de|fr|...>] <model.zip> [more.zip ...]")
         sys.exit(2)
 
     exit_code = 0
     for arg in zip_args:
         zp = Path(arg)
-        errors, warnings, summary = validate_zip(zp, check_remote_fonts=check_remote_fonts)
+        errors, warnings, summary = validate_zip(zp, check_remote_fonts=check_remote_fonts, target_locale=target_locale)
         print(f"\n=== Pixozy ZIP Validation (Skills v{read_skill_version()}): {zp.name} ===")
         if summary:
             print(f"  Format:     {summary.get('format')} ({summary.get('manifest')})")

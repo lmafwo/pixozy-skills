@@ -53,6 +53,76 @@ LOW_RES_URL_RE = re.compile(
 SCRIPT_TAG_RE = re.compile(r"<\s*script\b", re.IGNORECASE)
 INSECURE_HTML_IMG_RE = re.compile(r"""<\s*img\b[^>]*\bsrc\s*=\s*["']\s*(http://|file://|/uploads/)""", re.IGNORECASE)
 HANDLE_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+COMMA_DECIMAL_RE = re.compile(r"^\d+,\d{1,2}$")
+IMPERIAL_UNIT_RE = re.compile(r"\b\d+(?:\.\d+)?\s*(?:x|×)\s*\d+(?:\.\d+)?\s*(?:in\.?|inches?)\b|\b\d+(?:\.\d+)?\s*inches?\b", re.IGNORECASE)
+METRIC_UNIT_RE = re.compile(r"\b\d+(?:[.,]\d+)?\s*(?:cm|mm|m)\b", re.IGNORECASE)
+
+SUPPORTED_STOREFRONT_LOCALES = {
+    "en", "zh-CN", "zh-TW", "de", "fr", "es", "it", "pt", "nl", "ja", "ko", "pl", "ar", "he"
+}
+LOCALE_ALIASES: Dict[str, str] = {
+    "english": "en", "英语": "en",
+    "german": "de", "deutsch": "de", "德语": "de",
+    "french": "fr", "français": "fr", "francais": "fr", "法语": "fr",
+    "spanish": "es", "español": "es", "espanol": "es", "西班牙语": "es",
+    "italian": "it", "italiano": "it", "意大利语": "it",
+    "portuguese": "pt", "português": "pt", "portugues": "pt", "葡萄牙语": "pt",
+    "dutch": "nl", "nederlands": "nl", "荷兰语": "nl",
+    "polish": "pl", "polski": "pl", "波兰语": "pl",
+    "japanese": "ja", "jp": "ja", "日本語": "ja", "日语": "ja",
+    "korean": "ko", "kr": "ko", "한국어": "ko", "韩语": "ko",
+    "arabic": "ar", "العربية": "ar", "阿拉伯语": "ar",
+    "hebrew": "he", "עברית": "he", "希伯来语": "he",
+    "chinese": "zh-CN", "简体中文": "zh-CN", "中文": "zh-CN",
+    "繁体中文": "zh-TW", "繁體中文": "zh-TW",
+}
+METRIC_LOCALES = {"de", "fr", "es", "it", "pt", "nl", "pl", "ja", "ko", "zh-CN", "zh-TW"}
+LOCALE_COGNATE_OPTION_NAMES: Dict[str, Set[str]] = {
+    "de": {"style"},
+    "fr": {"style", "type"},
+    "nl": {"style", "type"},
+}
+LOCALE_COGNATE_OPTION_VALUES: Dict[str, Set[str]] = {
+    "de": {"beige", "orange", "gold", "pink"},
+    "fr": {"beige", "orange"},
+    "es": {"beige"},
+    "it": {"beige"},
+    "pt": {"beige"},
+    "nl": {"beige", "orange", "gold", "pink"},
+    "pl": {"beige"},
+}
+
+UNTRANSLATED_EN_OPTION_NAMES = {
+    "size", "color", "colour", "style", "font", "material", "length", "shape", "type",
+    "print color", "thread color", "blanket color", "sock color", "design style", "quantity", "gift box",
+}
+UNTRANSLATED_EN_OPTION_VALUES = {
+    "small", "medium", "large", "extra small", "extra large",
+    "red", "blue", "pink", "white", "black", "green", "yellow", "purple", "orange", "brown", "gray", "grey", "beige", "gold", "silver",
+}
+UNTRANSLATED_EN_COPY_RE = re.compile(
+    r"\b(?:personalized|customized|gift\s+for\s+(?:husband|wife|mom|dad|him|her)|valentine'?s\s+day\s+gift|"
+    r"how\s+to\s+personalize|upload\s+your\s+photo|enter\s+your\s+name|add\s+to\s+cart|"
+    r"product\s+details|care\s+instructions|machine\s+wash\s+cold|fast\s+shipping|free\s+shipping)\b",
+    re.IGNORECASE,
+)
+
+
+def normalize_locale(raw: Optional[str]) -> Optional[str]:
+    if not raw or not raw.strip():
+        return None
+    s = raw.strip().replace("_", "-")
+    low = s.lower()
+    if low in LOCALE_ALIASES:
+        return LOCALE_ALIASES[low]
+    if low in ("zh", "zh-cn", "zh-hans", "zh-sg"):
+        return "zh-CN"
+    if low in ("zh-tw", "zh-hk", "zh-hant"):
+        return "zh-TW"
+    base = low.split("-", 1)[0]
+    if base in SUPPORTED_STOREFRONT_LOCALES:
+        return base
+    return s
 
 
 def _parse_semver(v: str) -> Tuple[int, ...]:
@@ -121,10 +191,23 @@ def validate_store_csv(
     competitor_domains: Optional[List[str]] = None,
     competitor_brands: Optional[List[str]] = None,
     check_images: bool = False,
+    target_locale: Optional[str] = None,
 ) -> Tuple[List[str], List[str], Dict[str, Any]]:
     errors: List[str] = []
     warnings: List[str] = []
-    summary: Dict[str, Any] = {"skill_version": read_skill_version(), "products": []}
+    norm_locale = normalize_locale(target_locale)
+    is_known_locale = bool(norm_locale and norm_locale in SUPPORTED_STOREFRONT_LOCALES)
+    is_non_en_target = bool(norm_locale and norm_locale.lower() != "en")
+    if norm_locale and not is_known_locale:
+        warnings.append(
+            f"Unrecognized --target-locale {target_locale!r} — metric/locale-specific checks may be incomplete "
+            f"(supported Pixozy locales: {', '.join(sorted(SUPPORTED_STOREFRONT_LOCALES))})"
+        )
+    summary: Dict[str, Any] = {
+        "skill_version": read_skill_version(),
+        **({"target_locale": norm_locale} if norm_locale else {}),
+        "products": [],
+    }
 
     if not csv_path.is_file():
         return [f"File not found: {csv_path}"], warnings, summary
@@ -220,6 +303,20 @@ def validate_store_csv(
                 if re.search(rf"\b{re.escape(br)}\b", val, re.IGNORECASE):
                     errors.append(f"Product '{handle}': competitor brand '{br}' leaked in {field_name}!")
 
+        # Cross-language / minor-language localization audit when --target-locale is non-English
+        if is_non_en_target:
+            for field_name, val in (("Title", title), ("Body (HTML)", body_html)):
+                m_en = UNTRANSLATED_EN_COPY_RE.search(val)
+                if m_en:
+                    warnings.append(
+                        f"Product '{handle}': {field_name} still contains untranslated English phrase {m_en.group(0)!r} "
+                        f"for target locale '{norm_locale}'!"
+                    )
+            if norm_locale in METRIC_LOCALES and body_html and IMPERIAL_UNIT_RE.search(body_html) and not METRIC_UNIT_RE.search(body_html):
+                warnings.append(
+                    f"Product '{handle}': Body (HTML) uses imperial inches without metric cm/mm for locale '{norm_locale}' — add cm dimensions!"
+                )
+
         # Variant & Gallery inspection
         gallery_by_pos: Dict[int, List[Tuple[int, str, str]]] = {}
         gallery_urls: Set[str] = set()
@@ -227,6 +324,9 @@ def validate_store_csv(
         variant_images: List[Tuple[int, str]] = []
         variant_combos: Set[Tuple[str, str, str]] = set()
         option_names: Dict[int, str] = {}
+        warned_untranslated_opt_names: Set[str] = set()
+        warned_untranslated_opt_vals: Set[str] = set()
+        warned_imperial_opt = False
         variant_count = 0
 
         for rnum, row in prows:
@@ -243,6 +343,12 @@ def validate_store_csv(
                 for br in comp_brands:
                     if re.search(rf"\b{re.escape(br)}\b", img_alt, re.IGNORECASE):
                         errors.append(f"Product '{handle}' Row {rnum}: competitor brand '{br}' leaked in Image Alt Text!")
+                if is_non_en_target:
+                    m_alt = UNTRANSLATED_EN_COPY_RE.search(img_alt)
+                    if m_alt:
+                        warnings.append(
+                            f"Product '{handle}' Row {rnum}: Image Alt Text still contains untranslated English {m_alt.group(0)!r} for locale '{norm_locale}'"
+                        )
             if img_src:
                 if not img_src.lower().startswith("https://"):
                     errors.append(f"Product '{handle}' Row {rnum}: Image Src must be an https:// URL (got {img_src!r})")
@@ -294,6 +400,40 @@ def validate_store_csv(
                         errors.append(
                             f"Product '{handle}' Row {rnum}: Option{i} Value ({opt_vals[i - 1]!r}) provided without Option{i} Name"
                         )
+                    if is_non_en_target:
+                        cognate_names = LOCALE_COGNATE_OPTION_NAMES.get(norm_locale or "", set())
+                        cognate_vals = LOCALE_COGNATE_OPTION_VALUES.get(norm_locale or "", set())
+                        if (
+                            oname
+                            and oname.lower() in UNTRANSLATED_EN_OPTION_NAMES
+                            and oname.lower() not in cognate_names
+                            and oname.lower() not in warned_untranslated_opt_names
+                        ):
+                            warned_untranslated_opt_names.add(oname.lower())
+                            warnings.append(
+                                f"Product '{handle}': Option{i} Name {oname!r} appears untranslated English for target locale '{norm_locale}'!"
+                            )
+                        ov_low = opt_vals[i - 1].lower()
+                        if (
+                            ov_low
+                            and ov_low in UNTRANSLATED_EN_OPTION_VALUES
+                            and ov_low not in cognate_vals
+                            and ov_low not in warned_untranslated_opt_vals
+                        ):
+                            warned_untranslated_opt_vals.add(ov_low)
+                            warnings.append(
+                                f"Product '{handle}': Option{i} Value {opt_vals[i - 1]!r} appears untranslated English for target locale '{norm_locale}'!"
+                            )
+                        if (
+                            norm_locale in METRIC_LOCALES
+                            and not warned_imperial_opt
+                            and IMPERIAL_UNIT_RE.search(opt_vals[i - 1])
+                            and not METRIC_UNIT_RE.search(opt_vals[i - 1])
+                        ):
+                            warned_imperial_opt = True
+                            warnings.append(
+                                f"Product '{handle}': Option{i} Value {opt_vals[i - 1]!r} uses imperial inches without metric cm for locale '{norm_locale}'"
+                            )
 
                 if sku:
                     if sku in seen_skus:
@@ -311,13 +451,25 @@ def validate_store_csv(
 
                 price = _parse_float(price_raw)
                 if price is None or price <= 0:
-                    errors.append(
-                        f"Product '{handle}' Row {rnum}: Variant Price must be a positive number without currency symbol (got {price_raw!r})"
-                    )
+                    if COMMA_DECIMAL_RE.match(price_raw):
+                        errors.append(
+                            f"Product '{handle}' Row {rnum}: Variant Price {price_raw!r} uses European comma decimal — "
+                            f"Shopify/Shoplazza/Shopline CSV requires ASCII dot decimal (e.g. {price_raw.replace(',', '.')!r})!"
+                        )
+                    else:
+                        errors.append(
+                            f"Product '{handle}' Row {rnum}: Variant Price must be a positive number without currency symbol (got {price_raw!r})"
+                        )
                 if cmp_raw:
                     cmp_price = _parse_float(cmp_raw)
                     if cmp_price is None or cmp_price < 0:
-                        errors.append(f"Product '{handle}' Row {rnum}: invalid Variant Compare At Price {cmp_raw!r}")
+                        if COMMA_DECIMAL_RE.match(cmp_raw):
+                            errors.append(
+                                f"Product '{handle}' Row {rnum}: Variant Compare At Price {cmp_raw!r} uses European comma decimal — "
+                                f"use ASCII dot decimal (e.g. {cmp_raw.replace(',', '.')!r})!"
+                            )
+                        else:
+                            errors.append(f"Product '{handle}' Row {rnum}: invalid Variant Compare At Price {cmp_raw!r}")
                     elif price is not None and cmp_price < price:
                         errors.append(
                             f"Product '{handle}' Row {rnum}: Variant Compare At Price ({cmp_price}) < Variant Price ({price})"
@@ -396,6 +548,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("csv_paths", nargs="*", help="One or more CSV files to validate")
     parser.add_argument("--competitor-domains", default="", help="Comma-separated competitor domains to block (e.g. gossby.com,duckbe.com)")
     parser.add_argument("--competitor-brands", default="", help="Comma-separated competitor brand names to block (e.g. Gossby,Duckbe)")
+    parser.add_argument("--target-locale", default="", help="Target store language code (e.g. de, fr, es, it, pt, nl, pl, ja, ko, zh-CN, ar, he) to detect untranslated English copy/options and missing metric units")
     parser.add_argument("--check-images", action="store_true", help="Send HTTP HEAD requests to verify image URLs return 200")
     parser.add_argument("--json", action="store_true", help="Output structured JSON")
     parser.add_argument("--version", action="store_true", help="Show current Pixozy Skills version")
@@ -436,6 +589,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             competitor_domains=comp_domains,
             competitor_brands=comp_brands,
             check_images=args.check_images,
+            target_locale=args.target_locale or None,
         )
         if errors:
             exit_code = 1
