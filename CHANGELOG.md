@@ -2,6 +2,12 @@
 
 All notable changes to `pixozy-skills` will be documented in this file.
 
+## [Unreleased]
+
+### Fixed
+- Localize static text and paragraph defaults and embedded option names. Skip invisible standalone schema layers and protect machine choices and numeric values during apply.
+- Reject translations that introduce new placeholders even when the source has none.
+
 ## [2.4.0] - 2026-12-24
 
 ### Added

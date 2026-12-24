@@ -2040,6 +2040,42 @@ class TestPixozySkillScripts(unittest.TestCase):
         self.assertIn("ver-1-skin-1", ext["skipped_machine_slugs"])
         self.assertIn("Layer_3-002", ext["skipped_machine_slugs"])
 
+
+    def test_localize_static_defaults_and_hidden_schema(self):
+        from localize_pixozy_zip import apply_translations_to_doc, extract_translatable_strings_from_doc
+        for kind in ("text", "paragraph"):
+            key = "individuation_" + kind
+            layer = {"type": kind, "id": 1, "title": "Internal", "tools": {"text": "Hello"},
+                     "property": {key: {"option": "0", "defaultValue": "Original"}}}
+            doc = {"templates": [{"layers": [layer]}]}
+            self.assertEqual(extract_translatable_strings_from_doc(doc, "de")["entries"], [])
+            self.assertEqual(apply_translations_to_doc(doc, {"Hello": "Hallo"})[0], doc)
+            layer["title"] = "Static Headline"
+            entries = extract_translatable_strings_from_doc(doc, "de")["entries"]
+            self.assertEqual({e["source"] for e in entries}, {"Original", "Hello"})
+            result, _ = apply_translations_to_doc(doc, {"Original": "Beispiel", "Hello": "Hallo"})
+            self.assertEqual(result["templates"][0]["layers"][0]["property"][key]["defaultValue"], "Beispiel")
+        hidden = {"version": 1, "layers": [{"id": 1, "type": "text", "visible": False,
+                  "label": "Name", "config": {"text": {"defaultValue": "Hello"}}}]}
+        self.assertEqual(extract_translatable_strings_from_doc(hidden, "de")["entries"], [])
+        self.assertEqual(apply_translations_to_doc(hidden, {"Hello": "Hallo"})[0], hidden)
+
+    def test_localize_property_choices_and_protected_ids(self):
+        from localize_pixozy_zip import apply_translations_to_doc, extract_translatable_strings_from_doc
+        options = [{"name": name} for name in ("Gift-Box-1", "opt-1", "123")]
+        layer = {"type": "option", "id": 1, "property": {"pixozy": {"config": {"option": {"options": options}}}}}
+        doc = {"templates": [{"layers": [layer]}]}
+        entries = extract_translatable_strings_from_doc(doc, "de")["entries"]
+        self.assertEqual([e["source"] for e in entries], ["Gift-Box-1"])
+        result, _ = apply_translations_to_doc(doc, {"Gift-Box-1": "Geschenk", "opt-1": "A", "123": "B"})
+        config = result["templates"][0]["layers"][0]["property"]["pixozy"]["config"]
+        self.assertEqual([o["name"] for o in config["option"]["options"]], ["Geschenk", "opt-1", "123"])
+
+    def test_localize_rejects_added_tokens(self):
+        from localize_pixozy_zip import apply_translations_to_doc
+        with self.assertRaisesRegex(ValueError, "Placeholder mismatch"):
+            apply_translations_to_doc({"templates": []}, {"Hello": "Hallo {name}"})
+
     def test_v240_static_canvas_text_schema_default_sync_and_human_hyphen_options(self):
         """Second deep review regressions: static canvas text (option=0) translated, artwork.json schema text defaultValue synced, human hyphenated options (Pack-2/Gift-Box-1/Style-1) preserved."""
         from localize_pixozy_zip import (

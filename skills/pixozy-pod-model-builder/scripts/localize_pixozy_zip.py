@@ -494,7 +494,7 @@ def extract_translatable_strings_from_doc(
             hc = {s for s in (sl.get("hiddenControls") or []) if isinstance(s, str)}
             prim = PRIMARY_SLOT_BY_LAYER_TYPE.get(ltype)
             cfg = _as_dict(sl.get("config"))
-            if INTERNAL_CONTROL_TITLE_RE.search(label):
+            if sl.get("visible") is False or INTERNAL_CONTROL_TITLE_RE.search(label):
                 skipped_internal.append(f"Layer {lid} ({label})")
                 continue
             if prim and prim in hc:
@@ -542,6 +542,8 @@ def extract_translatable_strings_from_doc(
                     )
                 )
                 if is_static_canvas_text:
+                    ind_key = "individuation_" + ltype
+                    rec(_as_dict(prop.get(ind_key)).get("defaultValue"), "canvas_static_text", f"T{t_idx}:Layer[{lid}].{ind_key}.defaultValue")
                     rec(tools.get("text"), "canvas_static_text", f"T{t_idx}:Layer[{lid}].tools.text")
                     rec(_as_dict(_as_dict(_as_dict(prop.get("pixozy")).get("config")).get("text")).get("defaultValue"), "canvas_static_text", f"T{t_idx}:Layer[{lid}].property.pixozy.config.text.defaultValue")
                     if isinstance(sl, dict):
@@ -597,6 +599,10 @@ def extract_translatable_strings_from_doc(
                         for item in apidata:
                             if isinstance(item, dict):
                                 rec(item.get("name"), "option_choice", f"T{t_idx}:Layer[{lid}].option[{item.get('id')}]")
+                    config = _as_dict(_as_dict(prop.get("pixozy")).get("config"))
+                    for opt in _as_dict(config.get("option")).get("options") or []:
+                        if isinstance(opt, dict):
+                            rec(opt.get("name"), "option_choice", f"T{t_idx}:Layer[{lid}].property.pixozy.option[{opt.get('id')}]")
                     if isinstance(sl, dict):
                         for opt in (_as_dict(_as_dict(sl.get("config")).get("option")).get("options") or []):
                             if isinstance(opt, dict):
@@ -688,16 +694,20 @@ def _validate_brace_tokens(mapping: Dict[str, str]) -> List[str]:
     for src, dst in mapping.items():
         src_tokens = sorted(BRACE_TOKEN_RE.findall(src))
         dst_tokens = sorted(BRACE_TOKEN_RE.findall(dst))
-        if src_tokens and src_tokens != dst_tokens:
+        if src_tokens != dst_tokens:
             errs.append(f"Placeholder mismatch in translation for {src!r}: expected tokens {src_tokens}, got {dst_tokens}")
     return errs
 
 
-def _translate_field(obj: Dict[str, Any], key: str, mapping: Dict[str, str], stats: Dict[str, int]) -> Optional[Tuple[str, str]]:
+def _translate_field(
+    obj: Dict[str, Any], key: str, mapping: Dict[str, str], stats: Dict[str, int], *, kind: str = ""
+) -> Optional[Tuple[str, str]]:
     val = obj.get(key)
     if not isinstance(val, str):
         return None
     src = val.strip()
+    if _is_machine_slug_or_non_text(src, kind):
+        return None
     if src in mapping and mapping[src] != val:
         obj[key] = mapping[src]
         stats["fields_updated"] += 1
@@ -742,7 +752,7 @@ def apply_translations_to_doc(
             hc = {s for s in (sl.get("hiddenControls") or []) if isinstance(s, str)}
             prim = PRIMARY_SLOT_BY_LAYER_TYPE.get(ltype)
             cfg = _as_dict(sl.get("config"))
-            if INTERNAL_CONTROL_TITLE_RE.search(label):
+            if sl.get("visible") is False or INTERNAL_CONTROL_TITLE_RE.search(label):
                 continue
             if prim and prim in hc:
                 if ltype in ("text", "paragraph"):
@@ -756,7 +766,7 @@ def apply_translations_to_doc(
             if ltype == "option":
                 for opt in (_as_dict(cfg.get("option")).get("options") or []):
                     if isinstance(opt, dict):
-                        res = _translate_field(opt, "name", mapping, stats)
+                        res = _translate_field(opt, "name", mapping, stats, kind="option_choice")
                         if res:
                             renamed_option_names_by_layer.setdefault(lid, {})[res[0]] = res[1]
             elif ltype in ("text", "paragraph"):
@@ -792,6 +802,7 @@ def apply_translations_to_doc(
                     )
                 )
                 if is_static_canvas_text:
+                    _translate_field(_as_dict(prop.get("individuation_" + ltype)), "defaultValue", mapping, stats)
                     if isinstance(tools, dict):
                         _translate_field(tools, "text", mapping, stats)
                     p_txt = _as_dict(_as_dict(prop.get("pixozy")).get("config")).get("text")
@@ -858,20 +869,20 @@ def apply_translations_to_doc(
                         if isinstance(apidata, list):
                             for item in apidata:
                                 if isinstance(item, dict):
-                                    res = _translate_field(item, "name", mapping, stats)
+                                    res = _translate_field(item, "name", mapping, stats, kind="option_choice")
                                     if res:
                                         renamed_option_names_by_layer.setdefault(lid, {})[res[0]] = res[1]
                     p_meta = prop.get("pixozy")
                     if isinstance(p_meta, dict):
                         for opt in (_as_dict(_as_dict(p_meta.get("config")).get("option")).get("options") or []):
                             if isinstance(opt, dict):
-                                res = _translate_field(opt, "name", mapping, stats)
+                                res = _translate_field(opt, "name", mapping, stats, kind="option_choice")
                                 if res:
                                     renamed_option_names_by_layer.setdefault(lid, {})[res[0]] = res[1]
                     if isinstance(sl, dict):
                         for opt in (_as_dict(_as_dict(sl.get("config")).get("option")).get("options") or []):
                             if isinstance(opt, dict):
-                                res = _translate_field(opt, "name", mapping, stats)
+                                res = _translate_field(opt, "name", mapping, stats, kind="option_choice")
                                 if res:
                                     renamed_option_names_by_layer.setdefault(lid, {})[res[0]] = res[1]
                 elif ltype == "image" and img_opt in (1, 2, 3):
@@ -887,7 +898,7 @@ def apply_translations_to_doc(
                                 visible_clipart_cat_ids.add(cat["valueCategoryId"])
                             for item in (cat.get("apidata") if isinstance(cat.get("apidata"), list) else []):
                                 if isinstance(item, dict):
-                                    _translate_field(item, "name", mapping, stats)
+                                    _translate_field(item, "name", mapping, stats, kind="clipart_choice")
                     elif img_opt == 2:
                         cg = prop.get("clipartGroup")
                         if isinstance(cg, dict):
@@ -910,10 +921,10 @@ def apply_translations_to_doc(
             cid = c.get("id")
             if not _is_pos_int(cid) or cid not in expanded_cat_ids:
                 continue
-            _translate_field(c, "name", mapping, stats)
+            _translate_field(c, "name", mapping, stats, kind="clipart_category")
             for item in (c.get("list") if isinstance(c.get("list"), list) else []):
                 if isinstance(item, dict):
-                    _translate_field(item, "name", mapping, stats)
+                    _translate_field(item, "name", mapping, stats, kind="clipart_choice")
 
     # Sync any string-matched condition.rules[].values referencing a renamed option choice name
     if renamed_option_names_by_layer and isinstance(canonical_schema, dict):
