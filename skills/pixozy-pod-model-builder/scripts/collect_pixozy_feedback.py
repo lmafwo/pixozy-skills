@@ -54,7 +54,7 @@ if LAUNCH_SCRIPTS_DIR.is_dir():
 
 GITHUB_NEW_ISSUE_BASE = f"{SKILL_REPO_URL}/issues/new"
 DEFAULT_PIXOZY_FEEDBACK_ENDPOINT = "https://app.getpixozy.com/api/public/skills-feedback"
-DEFAULT_FEEDBACK_DIR = Path.home() / ".pixozy-skills" / "feedback"
+DEFAULT_FEEDBACK_DIR = Path(".pixozy-feedback")
 FEISHU_WEBHOOK_RE = re.compile(
     r"^https://open\.(?:feishu\.cn|larksuite\.com)/open-apis/bot/v2/hook/[A-Za-z0-9_-]{8,128}$"
 )

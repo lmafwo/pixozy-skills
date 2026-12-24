@@ -19,8 +19,8 @@ Save as **UTF-8** (standard RFC 4180 CSV, comma-separated, double-quoted fields 
 | `Published` | First row | `FALSE` (Draft) during Pixozy Campaign setup & QA; switch to `TRUE` only after QA passes or merchant authorizes. |
 | `Option1 Name` / `Option1 Value` | Yes | E.g., `Size` / `50 x 60 in` or `Color` / `Pink`. Max 3 options (`Option1..3`); Option names must match Pixozy Campaign variant mapping cleanly. |
 | `Variant SKU` | Recommended | Merchant's own clean SKU pattern (unique per variant). |
-| `Variant Price` | Yes | Positive decimal (`> 0`, e.g., `42.99`), consistent currency format. |
-| `Variant Compare At Price` | Optional | If present, MUST be `>= Variant Price` (otherwise discount badge breaks or platform rejects row). |
+| `Variant Price` | Yes | **Keep the exact scraped price number from the reference product page — NO currency / exchange-rate conversion!** Strip currency symbols (`$`/`€`/`£`), use ASCII decimal dot (`> 0`, e.g., `42.99`, NEVER `42,99`). |
+| `Variant Compare At Price` | Optional | Exact scraped compare-at price number (no FX conversion); if present, MUST be `>= Variant Price`. |
 | `Image Src` | Gallery rows | Clean `https://` high-resolution image URLs (never local file paths, never low-res thumbnails like `_small` or `width=200`). |
 | `Image Position` | Gallery rows | Strictly `1, 2, 3, ...` contiguous integers per product with **NO duplicates and NO gaps**. |
 | `Image Alt Text` | Recommended | Descriptive SEO alt text (no competitor brand names). |

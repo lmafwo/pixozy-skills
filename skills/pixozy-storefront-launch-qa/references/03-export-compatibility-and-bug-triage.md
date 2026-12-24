@@ -109,11 +109,11 @@ python3 ../pixozy-pod-model-builder/scripts/collect_pixozy_feedback.py \
   --submit-pixozy
 ```
 
-What it produces in `~/.pixozy-skills/feedback/<timestamp>-<fingerprint>/`:
+What it produces in `./.pixozy-feedback/<timestamp>-<fingerprint>/` (inside the current workspace so sandboxed agents like Codex never trigger outside-workspace folder permission prompts):
 1. `feedback-record.json` — Anonymized machine-readable diagnostics + dedup fingerprint.
 2. `support-copy-card.txt` — Compact 8-line WeChat / Feishu support copy card (paste directly to customer support; zero GitHub account required).
 3. `github-issue-draft.md` — Optional developer GitHub Issue draft.
-4. `~/.pixozy-skills/feedback/feedback-log.jsonl` — Cumulative local feedback ledger.
+4. `./.pixozy-feedback/feedback-log.jsonl` — Cumulative local feedback ledger.
 5. **Instant Pixozy Receipt ID (`FB-YYYYMMDD-XXXXXX`)** when `--submit-pixozy` is passed (forwarded straight to Pixozy's Feishu engineering group via `https://app.getpixozy.com/api/public/skills-feedback`; zero silent telemetry). Internal teams can also pass `--submit-webhook env` with `PIXOZY_FEEDBACK_WEBHOOK` set to a Feishu Bot URL (auto-formats native Feishu interactive cards + supports `PIXOZY_FEISHU_SECRET` HMAC signing).
 
 To review top recurring bugs across sessions and prioritize Skills/Pixozy fixes:

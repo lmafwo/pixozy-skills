@@ -31,6 +31,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from pixozy_zip_io import DEFAULT_PIXOZY_ZIP_PASSWORD, is_zip_winzip_aes, read_zip_entry_bytes, write_pixozy_zip
 from validate_pixozy_zip import (
     PRIMARY_SLOT_BY_LAYER_TYPE,
     SKILL_REPO_URL,
@@ -273,13 +274,16 @@ def fix_pixozy_zip(
     input_zip: Path,
     output_zip: Path,
     hide_single_option: bool = False,
+    password: str = DEFAULT_PIXOZY_ZIP_PASSWORD,
+    encrypt_password: Optional[str] = "auto",
 ) -> Tuple[List[str], Path]:
-    """Non-destructively read input_zip, apply safe fixes to manifest, and write output_zip."""
+    """Non-destructively read input_zip (plain or 123456 WinZip AES), apply safe fixes, and re-pack output_zip."""
     if input_zip.resolve() == output_zip.resolve():
         raise ValueError("Refusing to overwrite original ZIP in place; specify a different --out path")
 
     with zipfile.ZipFile(input_zip, "r") as zin:
         infos = zin.infolist()
+        was_aes = is_zip_winzip_aes(infos)
         manifest_info: Optional[zipfile.ZipInfo] = None
         for info in infos:
             low = info.filename.replace("\\", "/").lstrip("/").lower()
@@ -295,17 +299,27 @@ def fix_pixozy_zip(
         if manifest_info is None:
             raise ValueError("No Pixozy manifest (artwork.json or info.txt) found in ZIP")
 
-        raw_doc = json.loads(zin.read(manifest_info).decode("utf-8-sig"))
+        raw_doc = json.loads(read_zip_entry_bytes(zin, input_zip, manifest_info, password=password).decode("utf-8-sig"))
         fixed_doc, fixes = apply_autofixes_to_doc(raw_doc, hide_single_option=hide_single_option)
 
-        output_zip.parent.mkdir(parents=True, exist_ok=True)
-        with zipfile.ZipFile(output_zip, "w", compression=zipfile.ZIP_DEFLATED) as zout:
-            for info in infos:
-                if info.filename == manifest_info.filename:
-                    zout.writestr(info.filename, json.dumps(fixed_doc, ensure_ascii=False, indent=2).encode("utf-8"))
-                else:
-                    zout.writestr(info, zin.read(info.filename))
+        out_entries: List[Tuple[str, bytes]] = []
+        for info in infos:
+            if info.filename.endswith("/"):
+                continue
+            if info.filename == manifest_info.filename:
+                out_entries.append((info.filename, json.dumps(fixed_doc, ensure_ascii=False, indent=2).encode("utf-8")))
+            else:
+                out_entries.append((info.filename, read_zip_entry_bytes(zin, input_zip, info, password=password)))
 
+    resolved_enc: Optional[str]
+    if encrypt_password is None or encrypt_password.lower() == "none" or encrypt_password == "":
+        resolved_enc = None
+    elif encrypt_password.lower() == "auto":
+        resolved_enc = password if was_aes else None
+    else:
+        resolved_enc = encrypt_password
+
+    write_pixozy_zip(out_entries, output_zip, encrypt_password=resolved_enc)
     return fixes, output_zip
 
 
@@ -415,7 +429,7 @@ def _print_report(
             f"   python3 {Path(__file__).resolve().parent / 'collect_pixozy_feedback.py'} --zip <model.zip> --summary \"简要描述现象\" --submit-pixozy"
         )
 
-    print(f"\n💡 Skills 版本: v{ver} | 定期运行 `--check-update` 或 `git pull` 获取最新规则 ({SKILL_REPO_URL})")
+    print(f"\n💡 Skills 版本: v{ver} ({SKILL_REPO_URL})")
 
 
 def main(argv: Optional[List[str]] = None) -> int:
@@ -435,6 +449,16 @@ def main(argv: Optional[List[str]] = None) -> int:
         "--target-locale",
         default="",
         help="Target store language (e.g. de, fr, es, it, pt, nl, pl, ja, ko, zh-CN, ar, he) to audit bundled font glyph coverage and untranslated buyer labels",
+    )
+    parser.add_argument(
+        "--password",
+        default=DEFAULT_PIXOZY_ZIP_PASSWORD,
+        help="Password for encrypted Pixozy Tools ZIPs (default: 123456)",
+    )
+    parser.add_argument(
+        "--encrypt-password",
+        default="auto",
+        help="With --fix, output ZIP encryption: 'auto' (preserve 123456 WinZip AES if input was encrypted), 'none' (unencrypted), or explicit password",
     )
     parser.add_argument("--json", action="store_true", help="Output structured JSON report")
     parser.add_argument("--version", action="store_true", help="Show current Pixozy Skills version")
@@ -467,7 +491,9 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     zp = Path(args.zip_path)
     target_loc = args.target_locale or None
-    errors, warnings, summary = validate_zip(zp, check_remote_fonts=args.check_remote_fonts, target_locale=target_loc)
+    errors, warnings, summary = validate_zip(
+        zp, check_remote_fonts=args.check_remote_fonts, target_locale=target_loc, password=args.password
+    )
 
     fixes: Optional[List[str]] = None
     fixed_out: Optional[Path] = None
@@ -477,9 +503,20 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     if args.fix:
         out_path = Path(args.out) if args.out else zp.with_name(f"{zp.stem}-fixed.zip")
-        fixes, fixed_out = fix_pixozy_zip(zp, out_path, hide_single_option=args.hide_single_option)
+        fixes, fixed_out = fix_pixozy_zip(
+            zp,
+            out_path,
+            hide_single_option=args.hide_single_option,
+            password=args.password,
+            encrypt_password=args.encrypt_password,
+        )
+        post_pwd = (
+            args.password
+            if args.encrypt_password.lower() in ("auto", "none", "")
+            else args.encrypt_password
+        )
         post_errors, post_warnings, post_summary = validate_zip(
-            fixed_out, check_remote_fonts=args.check_remote_fonts, target_locale=target_loc
+            fixed_out, check_remote_fonts=args.check_remote_fonts, target_locale=target_loc, password=post_pwd
         )
 
     if args.json:

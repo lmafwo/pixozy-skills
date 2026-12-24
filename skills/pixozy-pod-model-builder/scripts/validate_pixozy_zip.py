@@ -22,6 +22,9 @@ import zlib
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from pixozy_zip_io import DEFAULT_PIXOZY_ZIP_PASSWORD, is_zip_winzip_aes, read_zip_entry_bytes
+
 SKILL_REPO_URL = "https://github.com/lmafwo/pixozy-skills"
 VALID_CONTROL_SLOTS_BY_LAYER_TYPE: Dict[str, Set[str]] = {
     "option": {"option"},
@@ -1985,6 +1988,7 @@ def validate_zip(
     zip_path: Path,
     check_remote_fonts: bool = False,
     target_locale: Optional[str] = None,
+    password: str = DEFAULT_PIXOZY_ZIP_PASSWORD,
 ) -> Tuple[List[str], List[str], Dict[str, Any]]:
     errors: List[str] = []
     warnings: List[str] = []
@@ -2031,9 +2035,21 @@ def validate_zip(
             norm = norm_with_slash.lstrip("/")
             if norm.endswith("/"):
                 continue
-            if info.flag_bits & 0x1:
-                warnings.append(f"ZIP entry is encrypted: {norm} (standard unencrypted ZIP is recommended)")
+            if (info.flag_bits & 0x1) and info.compress_type != 99:
+                errors.append(
+                    f"ZIP entry uses unsupported legacy ZipCrypto encryption (method={info.compress_type}): {norm} — "
+                    "Pixozy Admin only accepts unencrypted ZIP or WinZip AES (method 99, e.g. Pixozy Tools 123456)!"
+                )
+            if info.flag_bits & 0x8:
+                errors.append(
+                    f"ZIP entry uses streaming data descriptor (flags & 0x8): {norm} — rejected by Pixozy Admin importer!"
+                )
             entries_lower[norm.lower()] = info
+
+        if is_zip_winzip_aes(infos):
+            summary["encryption"] = "winzip-aes"
+        else:
+            summary["encryption"] = "none"
 
         info_key = None
         if "uploads/custom/export/info.txt" in entries_lower:
@@ -2050,10 +2066,10 @@ def validate_zip(
             return errors + ["Missing required manifest: uploads/custom/export/info.txt or artwork.json"], warnings, summary
 
         try:
-            raw_bytes = zf.read(entries_lower[info_key])
+            raw_bytes = read_zip_entry_bytes(zf, zip_path, entries_lower[info_key], password=password)
             raw_doc = json.loads(raw_bytes.decode("utf-8-sig"))
         except Exception as e:
-            return errors + [f"Failed to parse {info_key} as JSON: {e}"], warnings, summary
+            return errors + [f"Failed to read/parse {info_key}: {e}"], warnings, summary
 
         fmt, artwork_data, canonical_schema = unwrap_pixozy_manifest(raw_doc)
         summary["format"] = fmt
@@ -2169,7 +2185,11 @@ def validate_zip(
         for entry_key, zinfo in entries_lower.items():
             ext = Path(entry_key).suffix.lower()
             if ext in FONT_EXTENSIONS:
-                fbytes = zf.read(zinfo)
+                try:
+                    fbytes = read_zip_entry_bytes(zf, zip_path, zinfo, password=password)
+                except Exception as exc:
+                    errors.append(f"Failed to decrypt/read font /{entry_key}: {exc}")
+                    continue
                 font_err = validate_font_bytes(fbytes)
                 if font_err:
                     errors.append(f"Invalid or corrupt font file /{entry_key}: {font_err}")
@@ -2184,7 +2204,10 @@ def validate_zip(
             elif ext in (".jpg", ".jpeg"):
                 opaque_zip_assets[entry_key] = True
             elif ext == ".png":
-                op_flag = _is_png_opaque(zf.read(zinfo))
+                try:
+                    op_flag = _is_png_opaque(read_zip_entry_bytes(zf, zip_path, zinfo, password=password))
+                except Exception:
+                    op_flag = None
                 if op_flag is not None:
                     opaque_zip_assets[entry_key] = op_flag
             if entry_key != info_key and entry_key not in refs:
@@ -2227,7 +2250,7 @@ def validate_zip(
                 decl_w = img.get("width")
                 decl_h = img.get("height")
                 if url in entries_lower:
-                    dims = read_image_dimensions(zf.read(entries_lower[url]))
+                    dims = read_image_dimensions(read_zip_entry_bytes(zf, zip_path, entries_lower[url], password=password))
                     if dims:
                         nat_w, nat_h = dims
                         if decl_w != nat_w or decl_h != nat_h:
@@ -2412,6 +2435,7 @@ def main():
 
     check_remote_fonts = False
     target_locale: Optional[str] = None
+    password = DEFAULT_PIXOZY_ZIP_PASSWORD
     zip_args: List[str] = []
     i = 0
     while i < len(args):
@@ -2423,17 +2447,27 @@ def main():
             i += 1
         elif a.startswith("--target-locale="):
             target_locale = a.split("=", 1)[1]
+        elif a == "--password" and i + 1 < len(args):
+            password = args[i + 1]
+            i += 1
+        elif a.startswith("--password="):
+            password = a.split("=", 1)[1]
         elif not a.startswith("--"):
             zip_args.append(a)
         i += 1
     if not zip_args:
-        print("Usage: python3 validate_pixozy_zip.py [--check-remote-fonts] [--target-locale <de|fr|...>] <model.zip> [more.zip ...]")
+        print("Usage: python3 validate_pixozy_zip.py [--check-remote-fonts] [--target-locale <de|fr|...>] [--password 123456] <model.zip> [more.zip ...]")
         sys.exit(2)
 
     exit_code = 0
     for arg in zip_args:
         zp = Path(arg)
-        errors, warnings, summary = validate_zip(zp, check_remote_fonts=check_remote_fonts, target_locale=target_locale)
+        errors, warnings, summary = validate_zip(
+            zp,
+            check_remote_fonts=check_remote_fonts,
+            target_locale=target_locale,
+            password=password,
+        )
         print(f"\n=== Pixozy ZIP Validation (Skills v{read_skill_version()}): {zp.name} ===")
         if summary:
             print(f"  Format:     {summary.get('format')} ({summary.get('manifest')})")

@@ -1,7 +1,7 @@
 ---
 name: pixozy-pod-model-builder
 metadata:
-  version: "2.3.0"
+  version: "2.4.0"
   repository: "https://github.com/lmafwo/pixozy-skills"
 description: >-
   Official Pixozy AI Model Builder, Diagnostics & Auto-Fix Assistant. Design,
@@ -18,20 +18,31 @@ description: >-
   jewelry chains, paid add-on fees & quantities, curved text, calendars, and maps.
 ---
 
-# Pixozy POD Model Builder & Diagnostics Assistant (`v2.3.0`)
+# Pixozy POD Model Builder & Diagnostics Assistant (`v2.4.0`)
 
 Create, diagnose, repair, validate, and package **Pixozy-compatible customization model ZIPs** that merchants can drag directly into Pixozy Admin (`Artworks → Import`, password left blank) and publish on **Shopify, Shopline, and Shoplazza**.
 
 > **Companion Launch Skill**: When the merchant also needs to take a **reference product URL → generate & validate a Shopify/Shoplazza/Shopline CSV → control Chrome to import & polish price/variants/copy/images → configure Pixozy Campaign (`营销活动`) print areas → run side-by-side visual QA against the reference URL**, pair this skill with **`pixozy-storefront-launch-qa`** (`../pixozy-storefront-launch-qa/SKILL.md`).
 
-> **Version, Update & Error Feedback Loop**:
-> - Whenever you finish diagnosing or building a model — or encounter an unfamiliar Pixozy schema field — run `python3 scripts/diagnose_and_fix_pixozy_zip.py --check-update` and remind the user to update `pixozy-skills` when a newer release exists on https://github.com/lmafwo/pixozy-skills.
-> - Whenever a real-world export/import/preview/production defect OR a Skills validator false-positive/rule-gap occurs, ask the user and run `python3 scripts/collect_pixozy_feedback.py --zip <file.zip> --category <cat> --summary "<short summary>" --submit-pixozy` to send a **privacy-redacted report straight to Pixozy's no-login Feishu relay** (returns a receipt ID, zero GitHub account needed) AND emit a **WeChat/Feishu support copy card** + local `~/.pixozy-skills/feedback/feedback-log.jsonl` (`--stats` aggregates recurring bugs; zero silent telemetry).
+> **Codex / Sandbox Zero-Friction Rules & Error Feedback**:
+> - **Workspace-Only & Offline-First**: Save all generated files (`./translations-de.json`, `./model-de.zip`, `./model-fixed.zip`, `./.pixozy-feedback/`) inside the **current working directory** — NEVER write to `~/` or outside the workspace unless the user explicitly gives that path. Run all local validation/localization/fix scripts **100% offline** (do NOT run `--check-update`, `--check-remote-fonts`, `curl`, or `git pull` unless the user explicitly asks!).
+> - **Error Feedback (Only When Issues Occur & User Confirms)**: Run `python3 scripts/collect_pixozy_feedback.py --zip <file.zip> --category <cat> --summary "<short summary>" --submit-pixozy` to send a **privacy-redacted report straight to Pixozy's no-login Feishu relay** (returns a receipt ID, zero GitHub account needed) AND emit a **WeChat/Feishu support copy card** + local `./.pixozy-feedback/feedback-log.jsonl` (`--stats` aggregates recurring bugs; zero silent telemetry).
 
 ## Two Core Workflows
 
 1. **Workflow A — Build a New POD Model ZIP from Scratch / Reference** (Steps 1–5 below).
-2. **Workflow B — Diagnose & Auto-Fix an Existing Pixozy ZIP** (Admin-exported `artwork.json` OR AI-generated `info.txt`):
+2. **Workflow B — Diagnose, Translate (`123456` Encrypted Tools ZIPs) & Auto-Fix an Existing Pixozy ZIP** (Pixozy Tools WinZip AES-256 `123456` exports, Admin-exported `artwork.json`, OR AI-generated `info.txt`):
+   - **Automatic `123456` WinZip AES Decryption & Re-Compression**: All scripts (`validate_pixozy_zip.py`, `diagnose_and_fix_pixozy_zip.py`, `localize_pixozy_zip.py`) natively decrypt Pixozy Tools's `123456` WinZip AES-256 ZIPs with zero external dependencies (`--password 123456` by default) and re-compress cleanly for Pixozy Admin import (`--encrypt-password auto` preserves `123456` WinZip AES-256 when input was encrypted; NEVER use legacy ZipCrypto `zip -P 123456`, which Pixozy Admin rejects!).
+   - **Translate an Exported Tools ZIP into Any Minor Language (`de / fr / es / it / pt / nl / pl / ja / ko / ar / he ...`)**:
+     ```bash
+     # 1. Extract ONLY safe buyer-facing strings (labels, visible options, sample text) from 123456 ZIP
+     python3 scripts/localize_pixozy_zip.py extract ./tools-export.zip \
+       --target-locale de --prefill-builtin --out ./translations-de.json
+     # 2. Fill remaining empty 'translation' entries in translations-de.json
+     # 3. Apply translations (+ optional --replace-font), re-compress with 123456 WinZip AES-256 & validate
+     python3 scripts/localize_pixozy_zip.py apply ./tools-export.zip \
+       --translations ./translations-de.json --target-locale de --out ./tools-export-de.zip
+     ```
    - Run `python3 scripts/diagnose_and_fix_pixozy_zip.py <input.zip> [--target-locale de]` to inspect templates/layers, print the **Export Compatibility & Risk Assessment (`READY` / `NEEDS_REVIEW` / `BLOCKED`)**, catch hidden-control mismatches (`Template` leak), exposed internal/variant-mapping fields (`Size (map theo variant)`, `Name Size (...)`), duplicate buyer inputs, broken `dependsOnLayerId` / unwired color options, simultaneous overlapping text layers (text ghosting) & lost strokes (`strokeWidth: 0`), contradictory multi-variant `Size` defaults, external font risks, **bundled TTF/OTF/WOFF missing glyphs for minor-language stores (`ÄÖÜß`, `éèçà`, `ñ`, `łśż`, CJK/RTL)** & untranslated English buyer labels, preview-vs-production consistency, and simulate the exact **Buyer Storefront View**.
    - Run `python3 scripts/diagnose_and_fix_pixozy_zip.py <input.zip> --fix --out <fixed.zip>` to non-destructively generate a repaired, import-ready ZIP while preserving original files, default values, conditions, and production settings.
    - Details in [`references/07-diagnostics-autofix-and-export.md`](./references/07-diagnostics-autofix-and-export.md).

@@ -756,7 +756,7 @@ class TestPixozySkillScripts(unittest.TestCase):
         sys.path.insert(0, str(launch_scripts))
         from validate_store_csv import read_skill_version as launch_ver, validate_store_csv
 
-        self.assertEqual(launch_ver(), "2.3.0")
+        self.assertEqual(launch_ver(), "2.4.0")
 
         with tempfile.TemporaryDirectory() as tmp:
             t = Path(tmp)
@@ -1842,6 +1842,282 @@ class TestPixozySkillScripts(unittest.TestCase):
             self.assertTrue(any("Front Name" in w and "untranslated English" in w for w in wc), wc)
             self.assertIn("missing_locale_glyphs", sc["compatibility"]["risk_counts"])
             self.assertEqual(sc["compatibility"]["risk_counts"]["untranslated_buyer_labels"], 1)
+
+    def test_v240_aes_123456_zip_localization_extract_apply_recompress_and_font_swap(self):
+        """Regression for v2.4.0: 123456 WinZip AES-256 decrypt -> extract -> translate -> font swap -> re-compress 123456 -> validate."""
+        import pixozy_zip_io as zio
+        from localize_pixozy_zip import (
+            extract_translatable_strings_from_doc,
+            localize_pixozy_zip,
+        )
+
+        # Build a Latin-1 font covering German ÄÖÜäöüß for font replacement test
+        def build_de_ttf() -> bytes:
+            head = bytearray(54)
+            struct.pack_into(">II", head, 0, 0x00010000, 0x00010000)
+            struct.pack_into(">I", head, 12, 0x5F0F3CF5)
+            struct.pack_into(">HH", head, 16, 0x000B, 1000)
+            struct.pack_into(">hhhh", head, 36, 0, 0, 500, 700)
+            struct.pack_into(">HHhh", head, 44, 0, 8, 2, 0)
+            hhea = struct.pack(">IhhhHhhhhhhhhhhhH", 0x00010000, 800, -200, 0, 500, 0, 0, 500, 1, 0, 0, 0, 0, 0, 0, 0, 1)
+            maxp = struct.pack(">IHHHHHHHHHHHHHH", 0x00010000, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0)
+            hmtx = struct.pack(">Hh", 500, 0)
+            loca = struct.pack(">HH", 0, 0)
+            glyf = b"\x00\x00\x00\x00"
+            subtable = (
+                struct.pack(">HHHHHHH", 4, 32, 0, 4, 4, 1, 0)
+                + struct.pack(">HH", 0x00FF, 0xFFFF)
+                + struct.pack(">H", 0)
+                + struct.pack(">HH", 0x0020, 0xFFFF)
+                + struct.pack(">HH", (1 - 0x0020) & 0xFFFF, 1)
+                + struct.pack(">HH", 0, 0)
+            )
+            cmap = struct.pack(">HH", 0, 1) + struct.pack(">HHI", 3, 1, 12) + subtable
+            name_str = "PixozyDE".encode("utf-16-be")
+            name = struct.pack(">HHH", 0, 1, 18) + struct.pack(">HHHHHH", 3, 1, 0x0409, 1, len(name_str), 0) + name_str
+            post = struct.pack(">IIhhIIIII", 0x00030000, 0, -100, 50, 0, 0, 0, 0, 0)
+            tables = {b"cmap": cmap, b"glyf": glyf, b"head": bytes(head), b"hhea": hhea, b"hmtx": hmtx, b"loca": loca, b"maxp": maxp, b"name": name, b"post": post}
+            tags = sorted(tables.keys())
+            nt = len(tags)
+            es = nt.bit_length() - 1
+            header = struct.pack(">IHHHH", 0x00010000, nt, (1 << es) * 16, es, nt * 16 - (1 << es) * 16)
+            off = 12 + nt * 16
+            recs, body = [], bytearray()
+            for tag in tags:
+                td = tables[tag]
+                pad = (4 - len(td) % 4) % 4
+                recs.append(struct.pack(">4sIII", tag, _sfnt_checksum(td), off, len(td)))
+                body.extend(td + b"\x00" * pad)
+                off += len(td) + pad
+            fb = bytearray(header + b"".join(recs) + body)
+            hoff = struct.unpack(">I", recs[tags.index(b"head")][8:12])[0]
+            struct.pack_into(">I", fb, hoff + 8, (0xB1B0AFBA - _sfnt_checksum(bytes(fb))) & 0xFFFFFFFF)
+            return bytes(fb)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            stage = t / "stage"
+            enc_zip = t / "tools-export-123456.zip"
+            out_de_zip = t / "tools-export-de-123456.zip"
+            de_font_file = t / "full-latin.otf"
+            de_font_file.write_bytes(build_de_ttf())
+
+            data = build_stage_from_example(stage, "minimal-acrylic-nightlight-info.json")
+            # Put English buyer labels & option values + an internal hidden option that MUST NOT be translated
+            for l in data["templates"][0]["layers"]:
+                if l["id"] == 401:
+                    l["title"] = "Custom Name"
+                    l["property"].setdefault("individuation_text", {"option": 1})["title"] = "Custom Name"
+                    l["tools"]["text"] = "ALEX & SAM"
+                if l["id"] == 201:
+                    l["title"] = "Color"
+                    l["property"]["base_option"]["text"] = "Color"
+                    l["property"]["base_option"]["category"]["apidata"][0]["name"] = "Red"
+                    l["property"]["base_option"]["category"]["apidata"][1]["name"] = "Blue"
+            (stage / "uploads/custom/export/info.txt").write_text(json.dumps(data, indent=2), encoding="utf-8")
+
+            # Pack as WinZip AES-256 encrypted with 123456 (exact Pixozy Tools format!)
+            pack_zip(stage, enc_zip, encrypt_password="123456")
+
+            # Verify wrong password fails cleanly and default 123456 validates
+            e_wrong, _, _ = validate_zip(enc_zip, password="wrong")
+            self.assertTrue(any("Invalid ZIP password" in e for e in e_wrong), e_wrong)
+            e_pre, w_pre, s_pre = validate_zip(enc_zip, target_locale="de", password="123456")
+            self.assertEqual(e_pre, [], e_pre)
+            self.assertEqual(s_pre["encryption"], "winzip-aes")
+            self.assertTrue(any("missing 7 required 'de' glyph(s)" in w for w in w_pre), w_pre)
+            self.assertTrue(any("untranslated English" in w for w in w_pre), w_pre)
+
+            # Extract translatable strings with --prefill-builtin for German
+            with zipfile.ZipFile(enc_zip, "r") as zf:
+                minfo = [i for i in zf.infolist() if i.filename.endswith("info.txt")][0]
+                raw_doc = json.loads(zio.read_zip_entry_bytes(zf, enc_zip, minfo, password="123456").decode("utf-8-sig"))
+            extracted = extract_translatable_strings_from_doc(raw_doc, "de", prefill_builtin=True)
+            entries_by_src = {e["source"]: e["translation"] for e in extracted["entries"]}
+            self.assertEqual(entries_by_src["Custom Name"], "Wunschname")
+            self.assertEqual(entries_by_src["Color"], "Farbe")
+            self.assertEqual(entries_by_src["Red"], "Rot")
+            self.assertEqual(entries_by_src["Blue"], "Blau")
+            # Fill custom phrases
+            mapping = {k: v for k, v in entries_by_src.items() if v}
+            mapping["ALEX & SAM"] = "LUKAS & MÜLLER"
+            mapping[data["name"]] = "Personalisiertes Acryl-Nachtlicht"
+
+            # Apply translations + swap missing-glyph font + preserve 123456 WinZip AES-256 encryption!
+            stats, final_zip = localize_pixozy_zip(
+                enc_zip,
+                out_de_zip,
+                mapping,
+                replace_fonts={"uploads/pixozy/fonts/serif.otf": de_font_file},
+                password="123456",
+                encrypt_password="auto",
+            )
+            self.assertEqual(final_zip, out_de_zip)
+            self.assertEqual(stats["output_encryption"], "winzip-aes-256")
+            self.assertEqual(stats["fonts_replaced"], 1)
+            self.assertGreaterEqual(stats["fields_updated"], 6)
+
+            # Validate localized 123456 ZIP with --target-locale de -> 0 errors, 0 warnings, READY!
+            e_post, w_post, s_post = validate_zip(out_de_zip, target_locale="de", password="123456")
+            self.assertEqual(e_post, [], e_post)
+            self.assertEqual(w_post, [], w_post)
+            self.assertEqual(s_post["encryption"], "winzip-aes")
+            self.assertEqual(s_post["compatibility"]["status"], "READY")
+
+            # Confirm AI prompt & IDs were NOT corrupted!
+            with zipfile.ZipFile(out_de_zip, "r") as zf_out:
+                minfo_out = [i for i in zf_out.infolist() if i.filename.endswith("info.txt")][0]
+                loc_doc = json.loads(zio.read_zip_entry_bytes(zf_out, out_de_zip, minfo_out, password="123456").decode("utf-8"))
+            self.assertEqual(loc_doc["name"], "Personalisiertes Acryl-Nachtlicht")
+            l401 = next(l for l in loc_doc["templates"][0]["layers"] if l["id"] == 401)
+            l201 = next(l for l in loc_doc["templates"][0]["layers"] if l["id"] == 201)
+            self.assertEqual(l401["title"], "Wunschname")
+            self.assertEqual(l401["property"]["individuation_text"]["title"], "Wunschname")
+            self.assertEqual(l401["tools"]["text"], "LUKAS & MÜLLER")
+            self.assertEqual(l201["property"]["base_option"]["category"]["apidata"][0]["name"], "Rot")
+            self.assertEqual(l201["property"]["base_option"]["category"]["apidata"][0]["id"], 20001)
+
+    def test_v240_deep_review_sandbox_fallback_slug_filter_and_workspace_feedback_dir(self):
+        """Deep review regressions: openssl PermissionError falls back cleanly to pure-Python AES, machine slugs skipped on extract, feedback defaults inside workspace."""
+        from unittest.mock import patch
+        import pixozy_zip_io as zio
+        from collect_pixozy_feedback import DEFAULT_FEEDBACK_DIR
+        from localize_pixozy_zip import extract_translatable_strings_from_doc
+
+        # 1. Feedback default dir must be relative workspace-local (never writing outside workspace into ~/)
+        self.assertFalse(DEFAULT_FEEDBACK_DIR.is_absolute())
+
+        # 2. Sandbox PermissionError on openssl falls back cleanly to pure-Python AES (matches reference NIST vector!)
+        nist_key = bytes.fromhex("000102030405060708090a0b0c0d0e0f")
+        nist_pt = bytes.fromhex("00112233445566778899aabbccddeeff")
+        nist_ct = bytes.fromhex("69c4e0d86a7b0430d8cdb78070b4c55a")
+        orig_bin = zio._OPENSSL_BIN
+        try:
+            zio._OPENSSL_BIN = "/usr/bin/openssl"
+            with patch("subprocess.run", side_effect=PermissionError("sandbox blocked")):
+                ct = zio._aes_ecb_encrypt_blocks(nist_key, nist_pt)
+            self.assertEqual(ct, nist_ct)
+            self.assertIsNone(zio._OPENSSL_BIN)
+        finally:
+            zio._OPENSSL_BIN = orig_bin
+
+        # 3. Machine slugs (ver-1-skin-1, Layer_3-002, From_selection-001) & pure numbers are skipped during extract
+        doc = {
+            "name": "Custom Visor Clip",
+            "width": 1000,
+            "high": 1000,
+            "templates": [{
+                "id": 1, "tid": 1, "name": "Default",
+                "layers": [{
+                    "id": 1001, "index_layer": 1, "visible": True, "title": "Choose Man's Pose", "type": "option",
+                    "tools": {"type": "option"},
+                    "property": {
+                        "base_option": {
+                            "text": "Choose Man's Pose",
+                            "category": {
+                                "valueDefault": 1,
+                                "apidata": [
+                                    {"id": 1, "name": "Man's Skin Tone"},
+                                    {"id": 2, "name": "ver-1-skin-1"},
+                                    {"id": 3, "name": "From_selection-001"},
+                                    {"id": 4, "name": "Layer_3-002"},
+                                    {"id": 5, "name": "2026"},
+                                ],
+                            },
+                        },
+                    },
+                }],
+            }],
+        }
+        ext = extract_translatable_strings_from_doc(doc, "de", prefill_builtin=True)
+        sources = {e["source"] for e in ext["entries"]}
+        self.assertIn("Choose Man's Pose", sources)
+        self.assertIn("Man's Skin Tone", sources)
+        self.assertNotIn("ver-1-skin-1", sources)
+        self.assertNotIn("From_selection-001", sources)
+        self.assertNotIn("Layer_3-002", sources)
+        self.assertNotIn("2026", sources)
+        self.assertIn("ver-1-skin-1", ext["skipped_machine_slugs"])
+        self.assertIn("Layer_3-002", ext["skipped_machine_slugs"])
+
+    def test_v240_static_canvas_text_schema_default_sync_and_human_hyphen_options(self):
+        """Second deep review regressions: static canvas text (option=0) translated, artwork.json schema text defaultValue synced, human hyphenated options (Pack-2/Gift-Box-1/Style-1) preserved."""
+        from localize_pixozy_zip import (
+            _is_machine_slug_or_non_text,
+            apply_translations_to_doc,
+            extract_translatable_strings_from_doc,
+        )
+
+        # 1. Human hyphenated options must NOT be skipped; machine slugs still skipped
+        for human in ("Pack-2", "Gift-Box-1", "Style-1", "2-Side", "T-Shirt"):
+            self.assertFalse(_is_machine_slug_or_non_text(human, "option_choice"), human)
+        for slug in ("ver-1-skin-1", "Layer_3-002", "From_selection-001", "Skin-tone-6", "opt-1"):
+            self.assertTrue(_is_machine_slug_or_non_text(slug, "option_choice"), slug)
+
+        # 2. Static canvas text (option=0) extracted & translated; schema/property.pixozy text defaultValue synced
+        doc = {
+            "type": "pixozy_artwork_template_export",
+            "version": 1,
+            "artwork": {
+                "id": "art-1", "name": "Mom Plaque", "width": 1000, "high": 1000,
+                "templates": [{
+                    "id": 1, "tid": 1, "name": "Default",
+                    "layers": [
+                        {
+                            "id": 10, "index_layer": 2, "visible": True, "title": "Static Headline", "type": "text",
+                            "tools": {"type": "text", "left": 200, "top": 100, "width": 600, "height": 80, "text": "BEST MOM EVER"},
+                            "property": {
+                                "base_text": {"renderToCanvas": True, "previewShow": True},
+                                "individuation_text": {"option": 0},
+                                "pixozy": {"label": "Static Headline", "config": {"text": {"defaultValue": "BEST MOM EVER"}}},
+                            },
+                        },
+                        {
+                            "id": 11, "index_layer": 1, "visible": True, "title": "Custom Name", "type": "text",
+                            "tools": {"type": "text", "left": 200, "top": 500, "width": 600, "height": 80, "text": "EMMA"},
+                            "property": {
+                                "base_text": {"renderToCanvas": True, "previewShow": True},
+                                "individuation_text": {"title": "Custom Name", "option": 1, "defaultValue": "EMMA"},
+                                "pixozy": {"label": "Custom Name", "config": {"text": {"defaultValue": "EMMA"}}},
+                            },
+                        },
+                    ],
+                }],
+            },
+            "pixozy": {
+                "id": "art-1", "name": "Mom Plaque",
+                "schema": {
+                    "version": 1, "name": "Mom Plaque",
+                    "mockup": {"url": "https://assets.getpixozy.com/m.png", "width": 1000, "height": 1000},
+                    "layers": [
+                        {"id": "10", "type": "text", "label": "Static Headline", "hiddenControls": ["text"], "config": {"text": {"defaultValue": "BEST MOM EVER"}}},
+                        {"id": "11", "type": "text", "label": "Custom Name", "config": {"text": {"defaultValue": "EMMA"}}},
+                    ],
+                },
+            },
+        }
+        ext = extract_translatable_strings_from_doc(doc, "de", prefill_builtin=True)
+        by_src = {e["source"]: e for e in ext["entries"]}
+        self.assertIn("BEST MOM EVER", by_src)
+        self.assertEqual(by_src["BEST MOM EVER"]["kind"], "canvas_static_text")
+        self.assertNotIn("Static Headline", by_src)  # internal title of static text layer stays untouched!
+
+        applied, _ = apply_translations_to_doc(
+            doc,
+            {"Custom Name": "Wunschname", "EMMA": "HANNAH", "BEST MOM EVER": "BESTE MAMA DER WELT"},
+        )
+        l10 = applied["artwork"]["templates"][0]["layers"][0]
+        l11 = applied["artwork"]["templates"][0]["layers"][1]
+        s10 = applied["pixozy"]["schema"]["layers"][0]
+        s11 = applied["pixozy"]["schema"]["layers"][1]
+        self.assertEqual(l10["title"], "Static Headline")
+        self.assertEqual(l10["tools"]["text"], "BESTE MAMA DER WELT")
+        self.assertEqual(l10["property"]["pixozy"]["config"]["text"]["defaultValue"], "BESTE MAMA DER WELT")
+        self.assertEqual(s10["config"]["text"]["defaultValue"], "BESTE MAMA DER WELT")
+        self.assertEqual(l11["tools"]["text"], "HANNAH")
+        self.assertEqual(l11["property"]["individuation_text"]["defaultValue"], "HANNAH")
+        self.assertEqual(l11["property"]["pixozy"]["config"]["text"]["defaultValue"], "HANNAH")
+        self.assertEqual(s11["config"]["text"]["defaultValue"], "HANNAH")
 
 
 if __name__ == "__main__":

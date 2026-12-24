@@ -43,21 +43,44 @@ Pixozy natively provides built-in storefront UI language packs (buttons like `Pr
 ### 🚫 NEVER Translate or Reformat These CSV Fields
 - **CSV Header Row** (`Handle`, `Title`, `Body (HTML)`, `Option1 Name`, `Option1 Value`, `Variant Price`, `Image Src`, `Image Position`...): MUST remain exact Shopify English column names!
 - **`Published`**: MUST stay `TRUE` or `FALSE` (never `WAHR`/`FALSCH`).
-- **`Variant Price` & `Variant Compare At Price`**: MUST use **ASCII decimal dot** (`29.99`, **NEVER** German/French comma `29,99` and **NEVER** `29,99 €`!).
+- **`Variant Price` & `Variant Compare At Price` (Keep Exact Scraped Numbers — NO Currency Conversion!)**: Copy the **exact scraped numeric prices** directly from the reference page without exchange-rate conversion, strip currency symbols (`$`/`€`/`£`), and ALWAYS use **ASCII decimal dot** (`29.99`, **NEVER** German/French comma `29,99` and **NEVER** `29,99 €`!). Set `Published = FALSE` (Draft) so the merchant can adjust margins in store admin later if needed.
 - **Baked-in Image Text Audit**: Check if any gallery detail image (size chart, `"How to Order"`, craft callouts, or hero sample caption) has hardcoded English text — regenerate or localize those images before publishing!
 
-Run pre-flight CSV validation with `--target-locale`:
+Run offline pre-flight CSV validation with `--target-locale` (zero network calls by default; add `--check-images` ONLY if explicitly requested):
 ```bash
-python3 scripts/validate_store_csv.py ./product-de.csv \
+python3 scripts/validate_store_csv.py ./product-import.csv \
   --target-locale de \
   --competitor-domains gossby.com,duckbe.com \
-  --competitor-brands Gossby,Duckbe \
-  --check-images
+  --competitor-brands Gossby,Duckbe
 ```
 
 ---
 
-## 3. Layer 2 — Pixozy Model ZIP Localization Matrix (Safe vs Forbidden!)
+## 3. Layer 2 — Translating Pixozy Tools Exported ZIPs (`123456` Encrypted → Extract → Translate → Re-Compress!)
+
+Pixozy Tools exports artwork ZIPs encrypted with **WinZip AES-256 (default password `123456`)**.
+> ⚠️ **NEVER re-zip with legacy `zip -P 123456` (ZipCrypto)** — Pixozy Admin's importer explicitly rejects legacy ZipCrypto (`flags & 1 && method !== 99`) and streaming data descriptors (`flags & 8`)! Always use `localize_pixozy_zip.py`, which decrypts `123456` natively (zero dependencies), protects internal structure, and re-compresses as genuine Pixozy-compatible **WinZip AE-2 (AES-256 `123456`)** (or unencrypted standard ZIP via `--encrypt-password none`).
+
+### Automated 3-Step Tools ZIP Localization Workflow
+```bash
+# Step 1: Decrypt 123456 Tools ZIP and extract ONLY safe buyer-facing strings (pre-filling common POD terms)
+python3 ../pixozy-pod-model-builder/scripts/localize_pixozy_zip.py extract ./tools-export.zip \
+  --target-locale de \
+  --prefill-builtin \
+  --out ./translations-de.json
+
+# Step 2: Translate remaining empty "translation" fields in translations-de.json into idiomatic German
+
+# Step 3: Apply translations, sync artwork + pixozy.schema + string conditions, optionally swap font,
+#         re-compress with 123456 WinZip AES-256 (--encrypt-password auto), and auto-validate!
+python3 ../pixozy-pod-model-builder/scripts/localize_pixozy_zip.py apply ./tools-export.zip \
+  --translations ./translations-de.json \
+  --target-locale de \
+  --out ./tools-export-de.zip
+```
+*(If post-apply validation warns that a bundled font lacks `ÄÖÜäöüß`, pass `--replace-font uploads/pixozy/fonts/old.ttf=/path/to/full-latin.ttf` directly in Step 3!)*
+
+### Safe vs Forbidden JSON Translation Matrix (Enforced Automatically by `localize_pixozy_zip.py`)
 
 When translating an English Pixozy model ZIP (`uploads/custom/export/info.txt` or `artwork.json`) for a German/French/etc. store, **NEVER blindly run a full-JSON translator** — it will break conditions, hidden controls, and AI prompts! Follow this exact table:
 

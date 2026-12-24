@@ -18,6 +18,8 @@ import sys
 import zipfile
 import zlib
 from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from pixozy_zip_io import DEFAULT_PIXOZY_ZIP_PASSWORD, write_pixozy_zip
 from validate_pixozy_zip import validate_zip
 
 
@@ -41,20 +43,21 @@ def write_transparent_png(dest: Path, width: int = 800, height: int = 800):
     dest.write_bytes(png_bytes)
 
 
-def pack_zip(stage_dir: Path, out_zip: Path):
+def pack_zip(stage_dir: Path, out_zip: Path, encrypt_password: str = ""):
     uploads_dir = stage_dir / "uploads"
     if not uploads_dir.is_dir():
         raise SystemExit(f"Error: {uploads_dir} does not exist. Stage files under <stage_dir>/uploads/...")
     if not (uploads_dir / "custom/export/info.txt").is_file():
         raise SystemExit(f"Error: Missing {uploads_dir / 'custom/export/info.txt'}")
 
-    out_zip.parent.mkdir(parents=True, exist_ok=True)
-    with zipfile.ZipFile(out_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-        for file_path in sorted(uploads_dir.rglob("*")):
-            if file_path.is_file() and file_path.name != ".DS_Store":
-                arcname = file_path.relative_to(stage_dir).as_posix()
-                zf.write(file_path, arcname)
-    print(f"Packed: {out_zip} ({out_zip.stat().st_size / 1024:.1f} KB)")
+    entries = []
+    for file_path in sorted(uploads_dir.rglob("*")):
+        if file_path.is_file() and file_path.name != ".DS_Store":
+            arcname = file_path.relative_to(stage_dir).as_posix()
+            entries.append((arcname, file_path.read_bytes()))
+    write_pixozy_zip(entries, out_zip, encrypt_password=encrypt_password or None)
+    enc_note = " [WinZip AES-256]" if encrypt_password else ""
+    print(f"Packed: {out_zip} ({out_zip.stat().st_size / 1024:.1f} KB){enc_note}")
 
 
 def main():
@@ -66,6 +69,12 @@ def main():
         type=str,
         default=None,
         help="Optional relative path under stage_dir to auto-generate an 800x800 transparent PNG if missing",
+    )
+    parser.add_argument(
+        "--encrypt-password",
+        type=str,
+        default="",
+        help="Optional WinZip AES-256 password (e.g. 123456) matching Pixozy Tools format; omit for unencrypted standard ZIP",
     )
     args = parser.parse_args()
 
@@ -79,9 +88,9 @@ def main():
             write_transparent_png(target, 800, 800)
             print(f"Generated 800x800 transparent base: {target}")
 
-    pack_zip(stage_dir, out_zip)
+    pack_zip(stage_dir, out_zip, encrypt_password=args.encrypt_password)
 
-    errors, warnings, _ = validate_zip(out_zip)
+    errors, warnings, _ = validate_zip(out_zip, password=args.encrypt_password or DEFAULT_PIXOZY_ZIP_PASSWORD)
     for w in warnings:
         print(f"  [WARN]  {w}")
     for e in errors:

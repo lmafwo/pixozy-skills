@@ -2,17 +2,18 @@
 
 Official agent skills for building, customizing, and validating **Pixozy POD (Print-on-Demand) customization model ZIPs** using any AI coding agent (**Codex, Claude Code, Antigravity, Cursor, Gemini CLI**), without requiring access to Pixozy's private source code.
 
-## What's Included (`v2.3.0` Dual-Skill Suite)
+## What's Included (`v2.4.0` Dual-Skill Suite)
 
-### 1. `skills/pixozy-pod-model-builder` (`v2.3.0`)
+### 1. `skills/pixozy-pod-model-builder` (`v2.4.0`)
 Official **Pixozy AI Model Builder, Diagnostics & Repair Assistant**. Teaches any AI agent how to build new **import-ready Pixozy `.zip` models** AND diagnose/auto-fix existing **Pixozy Admin exports (`artwork.json`)** or **Shoppaas/AI ZIPs (`info.txt`)**:
 - **ZIP Smart Diagnostics, Export Compatibility Report & Non-Destructive Auto-Fix (`scripts/diagnose_and_fix_pixozy_zip.py`)**: Recognizes both Admin-exported `artwork.json` (`pixozy_artwork_template_export`) and `uploads/custom/export/info.txt`, outputs a structured **`READY` / `NEEDS_REVIEW` / `BLOCKED` Export Compatibility & Risk Assessment**, catches hidden-control slot mismatches (`Template` leak), **exposed internal/variant-mapping control fields** (`Size (map theo variant)`, `Name Size (...)`) & duplicate buyer inputs, **broken `dependsOnLayerId` / unwired color options**, **simultaneous overlapping text layers (text ghosting)** & lost outer strokes (`strokeWidth: 0`), **contradictory multi-variant Size defaults**, **full-frame images covering editable text** (z-order occlusion), **undersized picture-in-picture preview rects**, redundant single-option fields, external font risks & preview-vs-production consistency, simulates the exact **buyer storefront form**, and generates a clean fixed ZIP without touching the original file.
 - **Full Pixozy Feature Knowledge**: Modular part-replacement cliparts (swappable eyes, hats, hair, poses, linked `clipartGroup` + `categoryFollow` + `grouped_reposition`), 5 runtime AI modes (photo + clipart style reference `referenceLayerId`, dynamic `promptInputs`, pure `text-to-image`, `orderedProcessing`, multi-photo `aiPreview`), acrylic/LED presets, 3D embroidery (5 stitch crafts), custom jewelry chains, laser/metallic & ring inner engraving, paid add-on options (附加费) & multi-select quantities, curved text (`ellipseArc`), calendars, maps, moon phases, star maps, and 13+ native vector engines.
 - **Modular Clipart Generation & Alignment Helpers**: Includes zero-dependency `scripts/prepare_clipart_part.py` (align local parts like eyes/hats onto a shared transparent canvas, auto-crop zoomed `256×256` swatch thumbnails, and composite visual verification checks) alongside `references/06-clipart-parts-and-ai-assets.md`.
 - **Preview vs Production Separation**: Automatically keeps mockups, glass sheens, and LED glows preview-only while outputting clean, mirror-ready factory print files.
+- **Native `123456` Pixozy Tools ZIP Decryption & Minor-Language ZIP Translator (`scripts/pixozy_zip_io.py`, `scripts/localize_pixozy_zip.py`)**: Zero-dependency WinZip AES-128/192/256 decryption (`--password 123456`) and Pixozy-verified WinZip AE-2 (`123456`) re-compression across `validate_pixozy_zip.py`, `diagnose_and_fix_pixozy_zip.py`, `localize_pixozy_zip.py`, and `pack_pixozy_zip.py`. Safely extracts ONLY buyer-facing labels/options/sample text from exported Tools ZIPs, pre-fills high-frequency POD terms across 11 languages, syncs `artwork` + `pixozy.schema` + string-matched conditions, supports `--replace-font`, and re-compresses ready for Pixozy Admin import!
 - **Zero-Codebase Self-Validation, Minor-Language Font Glyph Audit & Version Check**: Includes `scripts/validate_pixozy_zip.py` (with zero-dependency SFNT/WOFF `cmap` Unicode glyph checks via `--target-locale de|fr|es|pl|ja|...` so German `ÄÖÜß` / French accents never render as `□□` boxes, plus untranslated buyer-label checks), `scripts/pack_pixozy_zip.py`, `scripts/collect_pixozy_feedback.py`, and `--check-update`.
 
-### 2. `skills/pixozy-storefront-launch-qa` (`v2.3.0`)
+### 2. `skills/pixozy-storefront-launch-qa` (`v2.4.0`)
 Official **Storefront Launch, Universal CSV & Visual QA Assistant** for **Shopify, Shoplazza (店匠), and Shopline**:
 - **Reference URL Deconstruction & Visual Spec Ledger**: Locks outer borders (e.g. yellow/white `imageContourBorder` / text `stroke`), embroidery texture, default text, gallery image sequence, and backdrop mode (**Mode A vs Mode B — never mix!**) before authoring.
 - **Universal Shopify-Compatible CSV & Pre-Flight Validator (`scripts/validate_store_csv.py`)**: Zero-dependency validator that blocks blank/template/mockup-base images at `Image Position = 1`, checks contiguous gallery ordering, catches price/compare-at/comma-decimal/duplicate-variant bugs, blocks leaked competitor domains/brands in copy & vendor fields, and verifies remote image reachability (`--check-images`).
@@ -25,8 +26,15 @@ Official **Storefront Launch, Universal CSV & Visual QA Assistant** for **Shopif
 ## Installation
 
 ### 1. Codex
+For zero extra folder-permission prompts in Codex's workspace sandbox, prefer installing inside your project's `.agents/skills/` directory (or install globally under `~/.codex/skills/`):
 ```bash
 git clone https://github.com/lmafwo/pixozy-skills.git /tmp/pixozy-skills
+# Option A (Recommended for Codex — stays inside workspace, fewer permission prompts):
+mkdir -p .agents/skills
+cp -R /tmp/pixozy-skills/skills/pixozy-pod-model-builder .agents/skills/
+cp -R /tmp/pixozy-skills/skills/pixozy-storefront-launch-qa .agents/skills/
+
+# Option B (Global Codex skills):
 mkdir -p ~/.codex/skills
 cp -R /tmp/pixozy-skills/skills/pixozy-pod-model-builder ~/.codex/skills/
 cp -R /tmp/pixozy-skills/skills/pixozy-storefront-launch-qa ~/.codex/skills/

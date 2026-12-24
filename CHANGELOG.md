@@ -2,6 +2,30 @@
 
 All notable changes to `pixozy-skills` will be documented in this file.
 
+## [2.4.0] - 2026-12-24
+
+### Added
+- **Zero-Dependency `123456` WinZip AES-256 Pixozy Tools ZIP I/O (`skills/pixozy-pod-model-builder/scripts/pixozy_zip_io.py`)**:
+  - Full WinZip AE-1/AE-2 (AES-128/192/256, `method=99`, extra `0x9901`, `PBKDF2-HMAC-SHA1(1000)` + little-endian CTR + `HMAC-SHA1-80`) decryption and AE-2 AES-256 re-compression (fast `openssl` AES-ECB when available + pure-Python FIPS-197 fallback; zero external `pip` packages).
+  - Wired `--password` (default `123456`) and `--encrypt-password auto|none|<pwd>` into `validate_pixozy_zip.py`, `diagnose_and_fix_pixozy_zip.py`, `localize_pixozy_zip.py`, and `pack_pixozy_zip.py`.
+  - Explicitly rejects unsupported legacy ZipCrypto (`flags & 1 && method != 99`) and streaming data descriptors (`flags & 8`) to match Pixozy Admin's `readArtworkZipFile` importer.
+- **Safe Tools/Admin Model ZIP Localization Tool (`skills/pixozy-pod-model-builder/scripts/localize_pixozy_zip.py`)**:
+  - `extract`: Decrypts `123456` Tools ZIPs (or unencrypted ZIPs / Admin `artwork.json`) and extracts ONLY safe buyer-facing strings (model name, visible layer labels/hints, visible option/clipart display names, editable canvas default text) with optional `--prefill-builtin` POD starter glossary across 11 languages, while protecting IDs, engine enums, hidden internal variant-mapping layers, AI prompts & `{当前上传图片}` tokens, and `/uploads/...` paths.
+  - `apply`: Atomically syncs translations across `artwork`, `property.pixozy`, `pixozy.schema`, and string-matched `condition.rules[].values`, validates `{placeholder}` preservation, supports `--replace-font` to swap missing-glyph fonts, re-compresses with Pixozy-compatible `123456` WinZip AES-256 (`--encrypt-password auto`), and auto-runs `validate_zip(..., target_locale=...)`.
+
+### Fixed (v2.4.0 Deep Review & Codex Sandbox Zero-Friction Hardening)
+- **Zero-Prompt Codex Sandbox Hardening**:
+  - Wrapped `openssl` subprocess in `pixozy_zip_io.py` with `try/except OSError` so restricted sandboxes seamlessly fall back to pure-Python FIPS-197 AES without crashing or prompting.
+  - Changed `collect_pixozy_feedback.py` default output directory from `~/.pixozy-skills/feedback` to workspace-local `./.pixozy-feedback` (eliminating outside-workspace directory permission prompts).
+  - Removed routine unsolicited network flags (`--check-update`, `--check-images`, `--check-remote-fonts`) from default `SKILL.md` workflows so local runs are 100% offline unless explicitly requested.
+- **Clear 2-Track Launch Boundary & Exact Scraped-Price Rule**:
+  - Added an explicit **Track 1 (Store CSV from Reference Web Page) vs Track 2 (Pixozy Tools Model ZIP `123456`)** boundary table in `pixozy-storefront-launch-qa/SKILL.md` so agents never confuse Pixozy Tools with store product CSV generation.
+  - Standardized pricing rule: **keep exact scraped numeric prices as-is without currency/exchange-rate conversion** (ASCII dot decimal, `Published = FALSE` Draft) — eliminating FX lookups and confirmation stalls.
+- **Machine-Slug Filtering, Static Canvas Text & Schema Sync in `localize_pixozy_zip.py`**:
+  - Automatically skips machine-generated layer/swatch slugs (`ver-1-skin-1`, `Skin-tone-1`, `From_selection-001`, `Layer_3-002`) and numeric/symbol-only strings while preserving human hyphenated options (`Pack-2`, `Gift-Box-1`, `Style-1`).
+  - Extracts and translates rendered static canvas text layers (`individuation_text.option == 0`, e.g. plaque headlines like `BEST MOM EVER` / `DRIVE SAFE`) as `canvas_static_text` without touching internal layer titles.
+  - Synchronizes `property.pixozy.config.text.defaultValue` and `pixozy.schema.layers[].config.text.defaultValue` alongside `tools.text` and `individuation_text.defaultValue` on Admin-exported `artwork.json` ZIPs.
+
 ## [2.3.0] - 2026-12-24
 
 ### Added
