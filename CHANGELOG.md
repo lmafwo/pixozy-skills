@@ -2,6 +2,20 @@
 
 All notable changes to `pixozy-skills` will be documented in this file.
 
+## [2.6.2] - 2026-12-25
+
+### Fixed (`aiPreview` + `canvasImage` Contract Parity & Prompt `{Token}` Localization Sync)
+- **Preserve `aiPreview` `{LayerLabel}` Prompt Bindings During Translation (`localize_pixozy_zip.py`)**:
+  - Translating visible buyer labels (e.g. `Enter Name` → `Namen eingeben`) now automatically synchronizes matching `{OldLabel}` → `{NewLabel}` tokens inside `property.ai_preview.prompt`, `property.pixozy.config.aiPreview.prompt`, and `pixozy.schema.layers[].config.aiPreview.prompt` (while preserving numeric IDs like `{401}`, `[底图]`, `{当前上传图片}`, and English AI prompt prose).
+  - `extract` and `apply` now also cover `ai_preview.title`, `ai_preview.remark`, `config.aiPreview.remark`, `multi_image.text`, and `multi_image.remark` across `info.txt`, Admin `artwork.json`, and standalone canonical schemas.
+- **Full Real-Engine `aiPreview` / `canvasImage` / `textDepth` Validation & False-Positive Fix (`validate_pixozy_zip.py`)**:
+  - Eliminated the false-positive `previewShow=false` warning (and z-order occlusion false positive) on editable text layers that exist solely as AI prompt inputs (`{LayerLabel}`, `promptInputs`, or `canvasImage.hideLayerIds`) with `previewShow: false` / `renderToCanvas: false`, matching Pixozy's official AI Preview setup rule.
+  - Added real-engine checks for `ai_preview.baseImage` (required when `referenceInputs` is absent), `ai_preview.prompt` non-empty & `{token}` resolution against visible non-hidden buyer controls (`aiPreviewPrompt.ts` parity), `ai_preview.canvasImage` (`fit`, `alignment 0..8`, 4 visibility booleans, `hideLayerIds` target types, `tools.width`/`height` in `1..32768`, single `aiPreview` per template, mutual exclusion with `outputLayerIds`, and `allowPurchaseWithoutPreview` printable fallback), `ai_preview.outputLayerIds`, and `base_text.textDepth` bounds & incompatibilities (`text-depth.ts` parity).
+  - Included `aiPreview` (`ai_preview.title`) in `--target-locale` untranslated English buyer-label auditing and tracked `canvasImage.renderToCanvas` accurately in production layer detection.
+- **Reference Documentation Alignment**:
+  - Expanded `references/03-images-ai-masks-borders.md` Section 5 with **5A (`ai_preview.canvasImage` for welded die-cut metal/wood signs)** alongside **5B (`referenceInputs` multi-reference modal)**.
+  - Added **5A (`base_text.textDepth` 3D extruded metallic/gloss/matte text)** and replaced the remaining legacy `defaultText` snippet with `text` + `individuation_text.inputType: 1` in `references/02-text-acrylic-materials.md`.
+
 ## [2.6.1] - 2026-12-25
 
 ### Fixed (Real-Engine Deep Code Review Against Pixozy Importer & Admin UI)

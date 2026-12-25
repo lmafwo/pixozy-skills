@@ -1,7 +1,7 @@
 ---
 name: pixozy-storefront-launch-qa
 metadata:
-  version: "2.6.1"
+  version: "2.6.2"
   repository: "https://github.com/lmafwo/pixozy-skills"
 description: >-
   Goal-driven end-to-end POD product launch (single or 10+ product batch with
@@ -19,7 +19,7 @@ description: >-
   showing, or undersized picture-in-picture preview).
 ---
 
-# Pixozy Storefront Launch & Visual QA (`v2.6.1`)
+# Pixozy Storefront Launch & Visual QA (`v2.6.2`)
 
 Launch personalized POD products from a **reference product URL** to a **verified live storefront** across **Shopify, Shoplazza (店匠), and Shopline** — pairing seamlessly with **`pixozy-pod-model-builder`** and the **Pixozy Tools** Chrome extension.
 

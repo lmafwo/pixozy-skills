@@ -92,6 +92,10 @@ SIZE_TOKEN_MAP: Dict[str, str] = {
 
 VALID_ACRYLIC_PRESETS = {"warmLed", "coolLed", "noLight", "mountedWarmLed"}
 VALID_HIGHLIGHT_ICONS = {"heart", "circle", "rect", "custom", "customImage"}
+VALID_AI_CANVAS_FITS = {"contain", "cover"}
+VALID_TEXT_DEPTH_MATERIALS = {"plain", "matte", "gloss", "metal"}
+VALID_TEXT_DEPTH_SIDE_MODES = {"auto", "fixed"}
+AI_PREVIEW_PLACEHOLDER_RE = re.compile(r"\{([^}]+)\}")
 VALID_CONTAIN_ALIGNS = {
     "center",
     "bottom-center",
@@ -163,7 +167,9 @@ UNTRANSLATED_EN_BUYER_LABEL_RE = re.compile(
     r"^(?:front\s+name|back\s+name|custom\s+name|your\s+name|enter\s+(?:your\s+)?name|"
     r"custom\s+text|top\s+text|bottom\s+text|choose\s+(?:style|color|colour|font|size)|"
     r"select\s+(?:style|color|colour|font|size)|print\s+color|thread\s+color|blanket\s+color|sock\s+color|"
-    r"upload\s+(?:your\s+)?(?:face\s+)?(?:photo|image)|size|color|colour|font|date|anniversary\s+date|couple\s+names?)$",
+    r"upload\s+(?:your\s+)?(?:face\s+)?(?:photo|image)|"
+    r"generate\s+(?:ai\s+)?(?:[\w-]+\s+){0,3}preview|ai\s+(?:[\w-]+\s+){0,2}preview|"
+    r"size|color|colour|font|date|anniversary\s+date|couple\s+names?)$",
     re.IGNORECASE,
 )
 UNTRANSLATED_EN_OPTION_VALUE_SET = {
@@ -949,6 +955,178 @@ def _extract_condition_signature(
     return (action, grouped, constant, tuple(sorted(rules_out, key=str)))
 
 
+def _is_valid_asset_or_https_url(val: Any) -> bool:
+    if not isinstance(val, str):
+        return False
+    s = val.strip()
+    if not s:
+        return False
+    low = s.lower()
+    return low.startswith("https://") or s.startswith("/uploads/") or low.startswith("data:image/")
+
+
+def _resolve_ai_preview_layer_prompt_label(layer: Dict[str, Any]) -> str:
+    """Mirror Pixozy Admin resolveAiPreviewLayerPromptLabel() alias priority."""
+    prop = _as_dict(layer.get("property"))
+    ltype = str(layer.get("type") or "")
+    candidate = ""
+    if ltype == "text":
+        candidate = str(_as_dict(prop.get("individuation_text")).get("title") or "")
+    elif ltype == "paragraph":
+        candidate = str(_as_dict(prop.get("individuation_paragraph")).get("title") or "")
+    elif ltype == "multiImage":
+        candidate = str(_as_dict(prop.get("multi_image")).get("text") or "")
+    elif ltype == "option":
+        candidate = str(_as_dict(prop.get("base_option")).get("text") or "")
+    elif ltype == "product":
+        candidate = str(_as_dict(prop.get("base_product")).get("text") or "")
+    elif ltype == "music":
+        candidate = str(_as_dict(prop.get("individuation_music")).get("title") or "")
+    elif ltype == "calendar":
+        candidate = str(
+            _as_dict(prop.get("calendar")).get("title")
+            or _as_dict(prop.get("individuation_calendar")).get("title")
+            or ""
+        )
+    elif ltype == "color":
+        bc = _as_dict(prop.get("base_color"))
+        candidate = str(bc.get("title") or bc.get("colorTitle") or "")
+    elif ltype == "neon":
+        candidate = str(
+            _as_dict(prop.get("neon")).get("title")
+            or _as_dict(prop.get("individuation_text")).get("title")
+            or ""
+        )
+    elif ltype == "scrabble":
+        candidate = str(_as_dict(prop.get("scrabble")).get("title") or "")
+    elif ltype == "video":
+        candidate = str(_as_dict(prop.get("video")).get("text") or "")
+    elif ltype == "image":
+        opt = _as_dict(prop.get("individuation_image")).get("option")
+        if opt == 3:
+            candidate = str(_as_dict(prop.get("imageUpload")).get("title") or "")
+        elif opt == 1:
+            candidate = str(
+                _as_dict(prop.get("clipart")).get("title")
+                or _as_dict(prop.get("individuation_image")).get("title")
+                or ""
+            )
+        elif opt == 2:
+            candidate = str(
+                _as_dict(prop.get("clipartGroup")).get("title")
+                or _as_dict(prop.get("individuation_image")).get("title")
+                or ""
+            )
+        elif opt == 4:
+            candidate = str(_as_dict(prop.get("map")).get("title") or "")
+        elif opt == 5:
+            candidate = str(_as_dict(prop.get("imageText")).get("title") or "")
+    if candidate.strip():
+        return candidate.strip()
+    layer_title = str(layer.get("title") or "").strip()
+    if layer_title:
+        return layer_title
+    p_meta = _as_dict(prop.get("pixozy"))
+    return str(p_meta.get("label") or "").strip()
+
+
+def _collect_ai_preview_layer_aliases(layer: Dict[str, Any]) -> List[str]:
+    """Mirror Pixozy Admin collectLayerRuntimeAliases() for {token} resolution."""
+    prop = _as_dict(layer.get("property"))
+    p_meta = _as_dict(prop.get("pixozy"))
+    label = _resolve_ai_preview_layer_prompt_label(layer)
+    id_candidates = [layer.get("layer_id"), layer.get("id"), p_meta.get("id")]
+    raw_aliases: List[Any] = [label, *id_candidates]
+    for cid in id_candidates:
+        s = str(cid).strip() if cid is not None and not isinstance(cid, bool) else ""
+        if s and ":" in s:
+            tail = s.split(":")[-1].strip()
+            if tail:
+                raw_aliases.append(tail)
+    seen: Set[str] = set()
+    aliases: List[str] = []
+    for item in raw_aliases:
+        if item is None or isinstance(item, bool):
+            continue
+        norm = str(item).strip()
+        if not norm or norm in seen:
+            continue
+        seen.add(norm)
+        aliases.append(norm)
+    return aliases
+
+
+def _classify_ai_preview_prompt_layer(
+    layer: Dict[str, Any],
+    sl: Optional[Dict[str, Any]],
+) -> Tuple[str, List[str]]:
+    """Classify a layer for ai_preview.prompt {token} lookup: valid | hidden | attachment | skip."""
+    ltype = str(layer.get("type") or "")
+    if ltype in ("aiPreview", "group"):
+        return "skip", []
+    prop = _as_dict(layer.get("property"))
+    aliases = _collect_ai_preview_layer_aliases(layer)
+    if ltype == "multiImage" and _as_dict(prop.get("multi_image")).get("attachmentMode") is True:
+        return "attachment", aliases
+    eff_h, _, _ = _extract_layer_hidden_control_info(layer, sl)
+    prim = PRIMARY_SLOT_BY_LAYER_TYPE.get(ltype)
+    if layer.get("visible") in (False, 0) or (prim and prim in eff_h):
+        return "hidden", aliases
+    # Runtime resolvePodAiPreviewPromptV2 does not substitute single-image uploads, products, or videos
+    if ltype in ("product", "video") or (
+        ltype == "image" and _as_dict(prop.get("individuation_image")).get("option") == 3
+    ):
+        return "skip", aliases
+    # Shared consumer layers & static non-editable layers are not buyer-form inputs
+    if _as_dict(prop.get("anotherLayer")).get("layer") is not None or (
+        isinstance(sl, dict) and bool(sl.get("sharedSourceLayerId"))
+    ):
+        return "skip", aliases
+    if ltype == "image" and _as_dict(prop.get("individuation_image")).get("option") not in (1, 2, 4, 5):
+        return "skip", aliases
+    if ltype in ("text", "paragraph"):
+        ind = _as_dict(prop.get("individuation_text") if ltype == "text" else prop.get("individuation_paragraph"))
+        if ind.get("option", 1) in (0, "0"):
+            return "skip", aliases
+    return "valid", aliases
+
+
+def _has_unconditional_printable_fallback(
+    dict_layers: List[Dict[str, Any]],
+    schema_layers_by_id: Optional[Dict[str, Dict[str, Any]]] = None,
+) -> bool:
+    """Mirror compile-pod-experience.ts fallback check for allowPurchaseWithoutPreview + canvasImage."""
+    for l in dict_layers:
+        ltype = l.get("type")
+        if ltype not in ("image", "text", "paragraph"):
+            continue
+        lid_s = str(l.get("id", ""))
+        sl = (schema_layers_by_id or {}).get(lid_s)
+        if _extract_condition_signature(l, sl) is not None:
+            continue
+        prop = _as_dict(l.get("property"))
+        tools = _as_dict(l.get("tools"))
+        if ltype == "image":
+            inv = _as_dict(prop.get("individuation_image"))
+            if inv.get("layerToggle") is True:
+                continue
+            src = tools.get("src") or l.get("url")
+            if isinstance(src, str) and src.strip() and inv.get("renderToCanvas", True) is not False:
+                return True
+        else:
+            bt = _as_dict(prop.get("base_text") if ltype == "text" else prop.get("base_paragraph"))
+            ind = _as_dict(prop.get("individuation_text") if ltype == "text" else prop.get("individuation_paragraph"))
+            if ind.get("layerToggle") is True:
+                continue
+            if bt.get("renderToCanvas", True) is False:
+                continue
+            req = bt.get("requiredOn") is True or ind.get("requiredOn") is True
+            txt = bt.get("text") if isinstance(bt.get("text"), str) else tools.get("text")
+            if req or (isinstance(txt, str) and txt.strip()):
+                return True
+    return False
+
+
 def validate_template(
     tpl: Any,
     t_idx: int,
@@ -1021,6 +1199,58 @@ def validate_template(
                 "(Pixozy convention: array index 0 = topmost highest index_layer, last = bottommost index_layer 1)"
             )
 
+    # Pre-pass: index aiPreview prompt aliases & AI-bound text layers (avoids previewShow=false FP)
+    ai_preview_layer_ids: List[str] = [
+        str(l.get("id", "")) for l in dict_layers if l.get("type") == "aiPreview"
+    ]
+    ai_preview_valid_aliases: Dict[str, List[str]] = {}
+    ai_preview_hidden_aliases: Set[str] = set()
+    ai_preview_attachment_aliases: Set[str] = set()
+    for l in dict_layers:
+        lid_s = str(l.get("id", ""))
+        sl_pre = (schema_layers_by_id or {}).get(lid_s) if lid_s else None
+        status, aliases = _classify_ai_preview_prompt_layer(l, sl_pre)
+        if status == "valid":
+            for alias in aliases:
+                ai_preview_valid_aliases.setdefault(alias, []).append(lid_s)
+        elif status == "hidden":
+            ai_preview_hidden_aliases.update(aliases)
+        elif status == "attachment":
+            ai_preview_attachment_aliases.update(aliases)
+    ai_preview_ambiguous_aliases: Set[str] = {
+        alias for alias, lids in ai_preview_valid_aliases.items() if len(lids) > 1
+    }
+
+    ai_bound_text_layer_ids: Set[str] = set()
+    ai_canvas_hidden_layer_ids: Set[str] = set()
+    for l in dict_layers:
+        l_prop = _as_dict(l.get("property"))
+        if l.get("type") == "image":
+            iu_ai = _as_dict(_as_dict(l_prop.get("imageUpload")).get("aiProcessing"))
+            if isinstance(iu_ai.get("promptInputs"), list):
+                for pi in iu_ai["promptInputs"]:
+                    if isinstance(pi, dict) and pi.get("layerId") is not None:
+                        ai_bound_text_layer_ids.add(str(pi["layerId"]).strip())
+        elif l.get("type") == "aiPreview" and l.get("visible") not in (False, 0):
+            l_aip = _as_dict(l_prop.get("ai_preview"))
+            l_ci = l_aip.get("canvasImage")
+            if isinstance(l_ci, dict) and isinstance(l_ci.get("hideLayerIds"), list):
+                for hid in l_ci["hideLayerIds"]:
+                    if isinstance(hid, str) and hid.strip():
+                        ai_bound_text_layer_ids.add(hid.strip())
+                        if l_ci.get("renderToCanvas") is True:
+                            ai_canvas_hidden_layer_ids.add(hid.strip())
+            if isinstance(l_aip.get("referenceInputs"), list):
+                for ref in l_aip["referenceInputs"]:
+                    if isinstance(ref, dict) and ref.get("layerId") is not None:
+                        ai_bound_text_layer_ids.add(str(ref["layerId"]).strip())
+            l_prompt = l_aip.get("prompt")
+            if isinstance(l_prompt, str) and l_prompt.strip():
+                for raw_tok in AI_PREVIEW_PLACEHOLDER_RE.findall(l_prompt):
+                    tok = raw_tok.strip()
+                    if tok in ai_preview_valid_aliases and tok not in ai_preview_ambiguous_aliases:
+                        ai_bound_text_layer_ids.update(ai_preview_valid_aliases[tok])
+
     preview_only_layers: List[str] = []
     production_layers: List[str] = []
 
@@ -1051,6 +1281,13 @@ def validate_template(
                 preview_only_layers.append(f"{lid}:{title}")
             else:
                 production_layers.append(f"{lid}:{title}")
+        elif ltype == "aiPreview":
+            aip_ci = _as_dict(_as_dict(prop.get("ai_preview")).get("canvasImage"))
+            if aip_ci:
+                if aip_ci.get("renderToCanvas") is True:
+                    production_layers.append(f"{lid}:{title}")
+                elif aip_ci.get("previewShow") is True:
+                    preview_only_layers.append(f"{lid}:{title}")
         elif ltype not in ("option", "product"):
             production_layers.append(f"{lid}:{title}")
 
@@ -1111,6 +1348,42 @@ def validate_template(
             for col_key in ("edgeColor", "glowColor"):
                 if col_key in ac and (not isinstance(ac[col_key], str) or not HEX6_RE.match(ac[col_key])):
                     errors.append(f"{loc}: acrylicPreset.{col_key} must be #rrggbb")
+
+        # c2. 3D Text Depth (base_text.textDepth) checks (matches packages/pod-schema/src/text-depth.ts)
+        if "textDepth" in bt and bt["textDepth"] is not None:
+            td = bt["textDepth"]
+            if not isinstance(td, dict):
+                errors.append(f"{loc}: base_text.textDepth must be an object")
+            else:
+                if not isinstance(td.get("side"), str) or not HEX6_RE.match(td["side"]):
+                    errors.append(f"{loc}: textDepth.side must be a 6-digit hex color #rrggbb")
+                if "sideMode" in td and td["sideMode"] is not None and td["sideMode"] not in VALID_TEXT_DEPTH_SIDE_MODES:
+                    errors.append(f"{loc}: textDepth.sideMode must be 'auto' or 'fixed' (got {td['sideMode']!r})")
+                if not is_finite_num(td.get("depth")) or not (1 <= td["depth"] <= 35):
+                    errors.append(f"{loc}: textDepth.depth must be in [1, 35] (got {td.get('depth')!r})")
+                if not is_finite_num(td.get("angle")) or not (0 <= td["angle"] <= 360):
+                    errors.append(f"{loc}: textDepth.angle must be in [0, 360] (got {td.get('angle')!r})")
+                if "material" in td and td["material"] is not None and td["material"] not in VALID_TEXT_DEPTH_MATERIALS:
+                    errors.append(f"{loc}: textDepth.material must be one of {sorted(VALID_TEXT_DEPTH_MATERIALS)} (got {td['material']!r})")
+                if "bevel" in td and td["bevel"] is not None:
+                    check_range(td.get("bevel"), 0, 8, f"{loc} textDepth.bevel", errors)
+                if "light" in td and td["light"] is not None:
+                    check_range(td.get("light"), 0, 360, f"{loc} textDepth.light", errors)
+                if not isinstance(td.get("production"), bool):
+                    errors.append(f"{loc}: textDepth.production must be a boolean")
+                if (
+                    bt.get("backgroundEnabled")
+                    or tools.get("effects")
+                    or tools.get("shadowEnabled")
+                    or tools.get("warp")
+                    or tools.get("ringSurface")
+                    or tools.get("vertical")
+                    or tools.get("embroideryThreads")
+                    or (_as_dict(tools.get("ellipseArc")).get("inkFrame"))
+                ):
+                    errors.append(
+                        f"{loc}: textDepth requires plain or curved text without backgroundEnabled, effects, shadowEnabled, warp, ringSurface, vertical, or embroideryThreads"
+                    )
 
         # d. Fixed imageMask checks
         if "imageMask" in tools and tools["imageMask"] is not None:
@@ -1503,17 +1776,157 @@ def validate_template(
                 errors.append(f"{loc}: anotherLayer.layer '{ref_id}' does not match any layer id")
 
         aip = prop.get("ai_preview")
-        if aip is not None and not isinstance(aip, dict):
+        if ltype == "aiPreview" and aip is None:
+            errors.append(f"{loc}: aiPreview layer requires property.ai_preview object")
+        elif aip is not None and not isinstance(aip, dict):
             errors.append(f"{loc}: property.ai_preview must be an object")
         elif isinstance(aip, dict):
             for bk in ("allowRegenerate", "allowPurchaseWithoutPreview", "requiredOn"):
                 if bk in aip and aip[bk] is not None and not isinstance(aip[bk], bool):
                     errors.append(f"{loc}: ai_preview.{bk} must be a boolean (got {aip[bk]!r})")
-            if isinstance(aip.get("referenceInputs"), list):
-                for ri, ref in enumerate(aip["referenceInputs"]):
-                    ref_id = str(ref.get("layerId", "")) if isinstance(ref, dict) else ""
-                    if ref_id not in layer_id_strs:
-                        errors.append(f"{loc}: ai_preview.referenceInputs[{ri}].layerId '{ref_id}' does not match any layer id")
+            for uk in ("baseImage", "referenceImage", "previewUrl"):
+                if uk in aip and aip[uk] is not None and aip[uk] != "":
+                    if not _is_valid_asset_or_https_url(aip[uk]):
+                        errors.append(f"{loc}: ai_preview.{uk} must be a valid https:// or /uploads/... path (got {aip[uk]!r})")
+
+            has_ref_inputs = False
+            if "referenceInputs" in aip and aip["referenceInputs"] is not None:
+                ref_inputs = aip["referenceInputs"]
+                if not isinstance(ref_inputs, list) or len(ref_inputs) == 0:
+                    errors.append(f"{loc}: ai_preview.referenceInputs must be a non-empty array")
+                else:
+                    has_ref_inputs = True
+                    for ri, ref in enumerate(ref_inputs):
+                        if not isinstance(ref, dict):
+                            errors.append(f"{loc}: ai_preview.referenceInputs[{ri}] must be an object")
+                            continue
+                        raw_ref_id = ref.get("layerId")
+                        ref_id = str(raw_ref_id).strip() if isinstance(raw_ref_id, (str, int)) and not isinstance(raw_ref_id, bool) else ""
+                        if not ref_id or ref_id not in layer_id_strs:
+                            errors.append(f"{loc}: ai_preview.referenceInputs[{ri}].layerId '{ref_id}' does not match any layer id")
+                        if "index" in ref and ref["index"] is not None:
+                            idx_v = ref["index"]
+                            if not isinstance(idx_v, int) or isinstance(idx_v, bool) or idx_v < 0:
+                                errors.append(f"{loc}: ai_preview.referenceInputs[{ri}].index must be a non-negative integer")
+
+            if ltype == "aiPreview" and not has_ref_inputs:
+                base_img = aip.get("baseImage")
+                if not isinstance(base_img, str) or not base_img.strip():
+                    errors.append(
+                        f"{loc}: ai_preview.baseImage is required when referenceInputs is not set (Pixozy Admin rejects empty baseImage)"
+                    )
+
+            if ltype == "aiPreview":
+                aip_prompt = aip.get("prompt")
+                if not isinstance(aip_prompt, str) or not aip_prompt.strip():
+                    errors.append(f"{loc}: ai_preview.prompt must be a non-empty string")
+                else:
+                    seen_aip_toks: Set[str] = set()
+                    for raw_tok in AI_PREVIEW_PLACEHOLDER_RE.findall(aip_prompt):
+                        tok = raw_tok.strip()
+                        if not tok or tok in seen_aip_toks:
+                            continue
+                        seen_aip_toks.add(tok)
+                        if tok in ai_preview_ambiguous_aliases:
+                            errors.append(
+                                f"{loc}: ai_preview.prompt token '{{{tok}}}' is ambiguous across multiple layers {ai_preview_valid_aliases.get(tok)} — use unique layer labels or numeric IDs"
+                            )
+                        elif tok in ai_preview_attachment_aliases and tok not in ai_preview_valid_aliases:
+                            errors.append(
+                                f"{loc}: ai_preview.prompt token '{{{tok}}}' references an attachment-only multiImage layer (cannot be bound to AI prompt)"
+                            )
+                        elif tok in ai_preview_valid_aliases:
+                            continue
+                        elif tok in ai_preview_hidden_aliases:
+                            errors.append(
+                                f"{loc}: ai_preview.prompt token '{{{tok}}}' references a hidden/invisible layer — keep visible=1 and disable previewShow/renderToCanvas instead of hiding the control"
+                            )
+                        else:
+                            errors.append(
+                                f"{loc}: ai_preview.prompt token '{{{tok}}}' does not match any visible buyer-editable layer label or ID"
+                            )
+
+            has_output_layers = "outputLayerIds" in aip and aip["outputLayerIds"] is not None
+            if has_output_layers:
+                out_ids = aip["outputLayerIds"]
+                if not isinstance(out_ids, list) or len(out_ids) == 0:
+                    errors.append(f"{loc}: ai_preview.outputLayerIds must be a non-empty array of unique image layer IDs")
+                else:
+                    seen_out: Set[str] = set()
+                    for oi, oid in enumerate(out_ids):
+                        if not isinstance(oid, str) or not oid.strip():
+                            errors.append(f"{loc}: ai_preview.outputLayerIds[{oi}] must be a non-empty string")
+                            continue
+                        oid_s = oid.strip()
+                        if oid_s in seen_out:
+                            errors.append(f"{loc}: ai_preview.outputLayerIds contains duplicate layer ID '{oid_s}'")
+                        seen_out.add(oid_s)
+                        target_l = layers_by_id_str.get(oid_s)
+                        if target_l is None:
+                            errors.append(f"{loc}: ai_preview.outputLayerIds[{oi}] '{oid_s}' does not match any layer id")
+                        elif target_l.get("type") != "image":
+                            errors.append(f"{loc}: ai_preview.outputLayerIds[{oi}] '{oid_s}' must reference an image layer (got '{target_l.get('type')}')")
+
+            if "canvasImage" in aip and aip["canvasImage"] is not None:
+                ci = aip["canvasImage"]
+                if not isinstance(ci, dict):
+                    errors.append(f"{loc}: ai_preview.canvasImage must be an object")
+                else:
+                    if ltype != "aiPreview":
+                        errors.append(f"{loc}: ai_preview.canvasImage is only supported on type='aiPreview' layers")
+                    if has_output_layers:
+                        errors.append(f"{loc}: ai_preview.canvasImage cannot be combined with ai_preview.outputLayerIds")
+                    if len(ai_preview_layer_ids) != 1:
+                        errors.append(
+                            f"{loc}: ai_preview.canvasImage requires exactly 1 aiPreview layer on the template (found {len(ai_preview_layer_ids)}: {ai_preview_layer_ids})"
+                        )
+                    tw, th = tools.get("width"), tools.get("height")
+                    if not (is_finite_num(tw) and is_finite_num(th) and 1 <= tw <= 32768 and 1 <= th <= 32768):
+                        errors.append(
+                            f"{loc}: ai_preview.canvasImage requires finite tools.width and tools.height in 1..32768 (got {tw!r}x{th!r})"
+                        )
+                    if not isinstance(ci.get("fit"), str) or ci["fit"] not in VALID_AI_CANVAS_FITS:
+                        errors.append(f"{loc}: ai_preview.canvasImage.fit must be 'contain' or 'cover' (got {ci.get('fit')!r})")
+                    align_v = ci.get("alignment")
+                    if not isinstance(align_v, int) or isinstance(align_v, bool) or not (0 <= align_v <= 8):
+                        errors.append(f"{loc}: ai_preview.canvasImage.alignment must be an integer 0..8 (got {align_v!r})")
+                    ci_bool_ok = True
+                    for cbk in ("trimTransparent", "previewShow", "renderToCanvas", "renderToMirrorCanvas"):
+                        if not isinstance(ci.get(cbk), bool):
+                            errors.append(f"{loc}: ai_preview.canvasImage.{cbk} must be a boolean (got {ci.get(cbk)!r})")
+                            ci_bool_ok = False
+                    if ci_bool_ok and not (ci["previewShow"] or ci["renderToCanvas"] or ci["renderToMirrorCanvas"]):
+                        errors.append(
+                            f"{loc}: ai_preview.canvasImage requires at least one of previewShow, renderToCanvas, or renderToMirrorCanvas to be true"
+                        )
+                    hide_ids = ci.get("hideLayerIds")
+                    if not isinstance(hide_ids, list):
+                        errors.append(f"{loc}: ai_preview.canvasImage.hideLayerIds must be an array of layer ID strings")
+                    else:
+                        seen_hide: Set[str] = set()
+                        for hi, hid in enumerate(hide_ids):
+                            if not isinstance(hid, str) or not hid.strip():
+                                errors.append(f"{loc}: ai_preview.canvasImage.hideLayerIds[{hi}] must be a non-empty string")
+                                continue
+                            hid_s = hid.strip()
+                            if hid_s in seen_hide:
+                                errors.append(f"{loc}: ai_preview.canvasImage.hideLayerIds contains duplicate ID '{hid_s}'")
+                            seen_hide.add(hid_s)
+                            h_target = layers_by_id_str.get(hid_s)
+                            if h_target is None:
+                                errors.append(f"{loc}: ai_preview.canvasImage.hideLayerIds[{hi}] '{hid_s}' does not match any layer id")
+                            elif h_target.get("type") not in ("text", "paragraph", "image"):
+                                errors.append(
+                                    f"{loc}: ai_preview.canvasImage.hideLayerIds[{hi}] '{hid_s}' must reference a text, paragraph, or image layer (got '{h_target.get('type')}')"
+                                )
+                    if (
+                        aip.get("allowPurchaseWithoutPreview") is True
+                        and ci.get("renderToCanvas") is True
+                        and not _has_unconditional_printable_fallback(dict_layers, schema_layers_by_id)
+                    ):
+                        errors.append(
+                            f"{loc}: ai_preview.allowPurchaseWithoutPreview=true with canvasImage.renderToCanvas=true requires at least one unconditional printable fallback image/text layer"
+                        )
 
         # h. Option, additional fees & multi-select quantity checks
         if ltype == "option":
@@ -1687,11 +2100,12 @@ def validate_template(
                         f"{loc}: base_text uses non-standard 'defaultText' without 'text' — "
                         f"Pixozy Admin/importer reads base_text.text!"
                     )
-                if bt.get("previewShow", True) is False:
+                is_ai_bound_text = str(lid) in ai_bound_text_layer_ids
+                if bt.get("previewShow", True) is False and not is_ai_bound_text:
                     warnings.append(
                         f"{loc}: buyer-editable text layer has previewShow=false — custom name/text will NOT appear in storefront preview!"
                     )
-                if bt.get("previewShow", True) is not False and bt.get("renderToCanvas", True) is False:
+                if bt.get("previewShow", True) is not False and bt.get("renderToCanvas", True) is False and str(lid) not in ai_canvas_hidden_layer_ids:
                     warnings.append(
                         f"{loc}: buyer-editable text layer is visible in preview (previewShow=true) "
                         f"but excluded from production (renderToCanvas=false)!"
@@ -1813,10 +2227,12 @@ def validate_template(
                 ):
                     opaque_images.append((z, title, lid, bbox))
             elif ltype in ("text", "paragraph"):
+                bt_t = _as_dict(prop.get("base_text") if ltype == "text" else prop.get("base_paragraph"))
                 ind = _as_dict(prop.get("individuation_text") if ltype == "text" else prop.get("individuation_paragraph"))
                 sl_t = (schema_layers_by_id or {}).get(str(lid)) if lid is not None else None
                 eff_h, _, _ = _extract_layer_hidden_control_info(l, sl_t)
-                if ind.get("option", 1) not in (0, "0") and "text" not in eff_h:
+                is_ai_only_hidden = str(lid) in ai_bound_text_layer_ids and bt_t.get("previewShow", True) is False
+                if ind.get("option", 1) not in (0, "0") and "text" not in eff_h and not is_ai_only_hidden:
                     editable_texts.append((z, title, lid, _layer_bbox(tools)))
         for tz, ttitle, tlid, tbox in editable_texts:
             for iz, ititle, ilid, ibox in opaque_images:
@@ -1928,6 +2344,7 @@ def validate_template(
                 or (ltype in ("text", "paragraph") and is_editable_input)
                 or (ltype == "image" and _as_dict(prop.get("individuation_image")).get("option") in (1, 2, 3))
                 or (ltype == "calendar")
+                or (ltype == "aiPreview")
             )
             if is_buyer_field:
                 label_candidates: List[Tuple[str, str]] = []
@@ -1954,6 +2371,10 @@ def validate_template(
                     cal_title = _as_dict(prop.get("calendar")).get("title")
                     if isinstance(cal_title, str) and cal_title.strip():
                         label_candidates.append(("calendar.title", cal_title.strip()))
+                elif ltype == "aiPreview":
+                    aip_title = _as_dict(prop.get("ai_preview")).get("title")
+                    if isinstance(aip_title, str) and aip_title.strip():
+                        label_candidates.append(("ai_preview.title", aip_title.strip()))
                 if isinstance(sl_l, dict) and isinstance(sl_l.get("label"), str) and sl_l["label"].strip():
                     label_candidates.append(("pixozy.schema.label", sl_l["label"].strip()))
 

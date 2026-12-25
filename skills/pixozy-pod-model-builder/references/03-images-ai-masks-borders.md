@@ -256,9 +256,81 @@ Allowed `order` values (ONLY these 4 combinations are valid!):
 
 ---
 
-## 5. Multi-Reference AI Preview Layer (`type: "aiPreview"`)
+## 5. AI Preview & Canvas Output Layer (`type: "aiPreview"`)
 
-Combines multiple uploaded photos/slots in a fixed order to generate a unified AI preview:
+Pixozy's `type: "aiPreview"` layer supports **two core architectures**:
+
+### 5A. AI Canvas Output (`ai_preview.canvasImage`) — Welded Die-Cut Metal/Wood Signs & Scene Replacement
+
+Use **`ai_preview.canvasImage`** whenever custom text or elements must be **physically welded/merged** into the product geometry (e.g., laser-cut metal wall signs, carved name frames, cast bronze/wood monograms) so the AI-generated transparent PNG **directly replaces the sample artwork on both the storefront preview canvas AND factory production output**:
+
+```json
+{
+  "id": 601,
+  "layer_id": 601,
+  "pid": 0,
+  "type": "aiPreview",
+  "title": "Generate AI Metal Sign Preview",
+  "index_layer": 6,
+  "index_preview": 6,
+  "visible": 1,
+  "selectable": 1,
+  "open": 1,
+  "tools": {
+    "type": "aiPreview",
+    "left": 210,
+    "top": 120,
+    "width": 1180,
+    "height": 1280,
+    "originX": "left",
+    "originY": "top",
+    "angle": 0,
+    "opacity": 1
+  },
+  "property": {
+    "ai_preview": {
+      "title": "Generate AI Metal Sign Preview",
+      "remark": "Enter your custom name above, then click Preview to generate your welded metallic name sign.",
+      "requiredOn": true,
+      "baseImage": "/uploads/pixozy/metal-sign/ref-sample-sign.png",
+      "prompt": "Using [底图] as exact layout/style reference, keep the entire ornate gold frame intact and replace ONLY the bottom name with \"{Enter Name}\" in physically welded 3D brushed gold metal script fused to the inner oval rim. Output on a clean transparent background.",
+      "allowRegenerate": true,
+      "allowPurchaseWithoutPreview": false,
+      "canvasImage": {
+        "fit": "contain",
+        "alignment": 4,
+        "trimTransparent": true,
+        "previewShow": true,
+        "renderToCanvas": true,
+        "renderToMirrorCanvas": true,
+        "hideLayerIds": ["201", "401"]
+      }
+    }
+  }
+}
+```
+
+**Real-Engine `ai_preview` & `canvasImage` Contract Rules (Strict)**:
+1. **Single `aiPreview` Owner**: A template using `canvasImage` MUST contain **exactly 1** `type: "aiPreview"` layer (`compile-pod-experience.ts` rejects multiple `aiPreview` layers).
+2. **`baseImage` Required (Unless `referenceInputs` Is Set)**: Pixozy Admin rejects an empty `baseImage` in standard `aiPreview` mode. Always bundle a clean `/uploads/...` reference PNG/JPG (or valid `https://...` URL) and reference `[底图]` in `prompt`.
+3. **Variable Text Layers (`{LayerLabel}`) — Disable Canvas Output, NEVER Hide the Control**:
+   - Reference buyer inputs in `prompt` via `{LayerLabel}` (matching `individuation_text.title` / `base_option.text` / `layer.title`) or numeric `{layerId}` (e.g. `{401}`). Single-photo upload layers (`option: 3`) are NOT substituted via `{token}` — bind those via `referenceInputs`.
+   - For text layers that exist ONLY to feed `{Enter Name}` into AI (so plain floating letters never double-print on top of the welded AI sign), **keep `visible: 1` (do NOT hide via `visible: 0` or `hiddenControls`)** and set `base_text.previewShow: false`, `renderToCanvas: false`, `renderToMirrorCanvas: false`.
+   - When localizing the ZIP (`localize_pixozy_zip.py apply`), `{OldLabel}` tokens in `ai_preview.prompt` are automatically updated to `{NewLabel}` while keeping English AI prompt prose intact.
+4. **`canvasImage` Fields**:
+   - `fit`: `"contain"` or `"cover"`.
+   - `alignment`: integer `0..8` (`0`=top-left, `1`=top-center, `2`=top-right, `3`=mid-left, **`4`=center**, `5`=mid-right, `6`=bottom-left, `7`=bottom-center, `8`=bottom-right).
+   - `trimTransparent`, `previewShow`, `renderToCanvas`, `renderToMirrorCanvas`: ALL 4 must be booleans, and at least one of the 3 visibility flags must be `true`.
+   - `hideLayerIds`: array of unique existing `text`, `paragraph`, or `image` layer ID strings to hide once the AI canvas image is applied (e.g. initial sample sign `["201", "401"]`).
+   - `tools.width` & `tools.height`: finite numbers in `1..32768` defining the exact placement box on the canvas.
+   - **Mutual Exclusion**: `canvasImage` CANNOT be combined with `outputLayerIds`.
+   - **Checkout Guard**: Prefer `allowPurchaseWithoutPreview: false` so buyers must generate/approve their AI artwork before checkout (and editing `{Enter Name}` automatically invalidates stale AI previews). Setting `allowPurchaseWithoutPreview: true` with `canvasImage.renderToCanvas: true` requires at least one unconditional, non-toggled printable fallback image/text layer.
+
+---
+
+### 5B. Multi-Reference AI Preview Modal (`referenceInputs`)
+
+Combines multiple uploaded photos/slots in a fixed order to generate a unified AI preview (optional `outputLayerIds` writes the generated image into existing `image` layers instead of `canvasImage`):
 
 ```json
 {

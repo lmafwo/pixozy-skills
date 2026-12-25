@@ -169,7 +169,8 @@ Validation bounds:
 "property": {
   "base_text": {
     "title": "Acrylic Name",
-    "defaultText": "MOM",
+    "text": "MOM",
+    "option": 1,
     "requiredOn": true,
     "backgroundEnabled": true,
     "backgroundUrl": "/uploads/pixozy/nightlight/floral-pattern.png",
@@ -187,6 +188,13 @@ Validation bounds:
     "renderToCanvas": true,
     "renderToMirrorCanvas": true,
     "previewShow": true
+  },
+  "individuation_text": {
+    "option": 1,
+    "inputType": 1,
+    "inputParse": 1,
+    "inputLimit": 20,
+    "title": "Acrylic Name"
   }
 }
 ```
@@ -243,7 +251,46 @@ Pixozy supports 5 native embroidery crafts (`satin`, `puff3d`, `tatami`, `chenil
 
 ---
 
-## 5. Metallic Text, Laser Engraving & Ring Inner Engraving
+## 5. 3D Extruded Text (`base_text.textDepth`), Metallic/Laser & Ring Inner Engraving
+
+### 5A. Native 3D Extruded Text (`base_text.textDepth`)
+
+For real-time metallic, glossy, matte, or flat 3D extruded lettering (works on both straight and curved `ellipseArc` text — no AI wait time; ideal when letters sit on a solid plaque/frame rather than needing AI die-cut welding):
+
+```json
+"property": {
+  "base_text": {
+    "text": "Graham",
+    "option": 1,
+    "textDepth": {
+      "material": "metal",
+      "depth": 12,
+      "bevel": 4,
+      "angle": 125,
+      "light": 315,
+      "side": "#7a5210",
+      "sideMode": "fixed",
+      "production": false
+    },
+    "renderToCanvas": true,
+    "renderToMirrorCanvas": true,
+    "previewShow": true
+  }
+}
+```
+
+**Strict Schema Bounds (`packages/pod-schema/src/text-depth.ts`)**:
+- `depth`: finite number in `1 .. 35` (% of font size, required).
+- `angle`: finite number in `0 .. 360` (extrusion direction in degrees, required).
+- `side`: 6-digit hex `#rrggbb` sidewall color (required).
+- `sideMode` (optional): `"auto"` (auto-derives darker sidewall from active face fill) or `"fixed"` (uses exact `side`).
+- `material` (optional): `"plain"` | `"matte"` | `"gloss"` | `"metal"`.
+- `bevel` (optional): finite number in `0 .. 8`.
+- `light` (optional): finite number in `0 .. 360`.
+- `production`: boolean (required — set `false` for pure flat vector laser/UV production glyphs, `true` to bake 3D extrusion into production SVG).
+- **Incompatibilities**: Cannot combine `textDepth` with `backgroundEnabled`, `tools.effects`, `tools.shadowEnabled`, `tools.warp`, `tools.ringSurface`, `tools.vertical`, `tools.embroideryThreads`, or `ellipseArc.inkFrame`.
+
+### 5B. Metallic/Laser Presets & Ring Inner Engraving
 
 - **Metallic & Laser Engraving**: Uses `tools.effects` native presets (embedded metallic/laser texture + stack + shadow) on ordinary text layers. Merchants can also fine-tune color, substrate, and depth in Pixozy Editor after import.
 - **Ring Inner-Surface Engraving (`tools.ringSurface`)**: Curves & adds inner-rim metallic light shading in **preview only**; normal & mirrored **production SVGs automatically flatten to pure glyphs** and reject overflow/missing glyphs.

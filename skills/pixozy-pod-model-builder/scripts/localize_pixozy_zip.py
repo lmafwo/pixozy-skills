@@ -39,6 +39,7 @@ from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from pixozy_zip_io import DEFAULT_PIXOZY_ZIP_PASSWORD, is_zip_winzip_aes, read_zip_entry_bytes, write_pixozy_zip
 from validate_pixozy_zip import (
+    AI_PREVIEW_PLACEHOLDER_RE,
     INTERNAL_CONTROL_TITLE_RE,
     PRIMARY_SLOT_BY_LAYER_TYPE,
     SKILL_REPO_URL,
@@ -46,6 +47,7 @@ from validate_pixozy_zip import (
     _as_dict,
     _extract_layer_hidden_control_info,
     _is_pos_int,
+    _resolve_ai_preview_layer_prompt_label,
     normalize_locale,
     read_skill_version,
     unwrap_pixozy_manifest,
@@ -561,6 +563,10 @@ def extract_translatable_strings_from_doc(
                         rec(opt.get("name"), "option_choice", f"schema.layer[{lid}].option[{opt.get('id')}]")
             elif ltype in ("text", "paragraph"):
                 rec(_as_dict(cfg.get("text")).get("defaultValue"), "sample_text", f"schema.layer[{lid}].defaultValue")
+            elif ltype == "aiPreview":
+                rec(_as_dict(cfg.get("aiPreview")).get("remark"), "buyer_hint", f"schema.layer[{lid}].config.aiPreview.remark")
+            elif ltype == "multiImage":
+                rec(_as_dict(cfg.get("multiImage")).get("remark"), "buyer_hint", f"schema.layer[{lid}].config.multiImage.remark")
     elif isinstance(artwork, dict):
         visible_clipart_cat_ids: Set[int] = set()
         templates = artwork.get("templates") if isinstance(artwork.get("templates"), list) else []
@@ -617,6 +623,8 @@ def extract_translatable_strings_from_doc(
                     or is_editable_text
                     or (ltype == "image" and img_opt in (1, 2, 3))
                     or (ltype == "calendar")
+                    or (ltype == "aiPreview")
+                    or (ltype == "multiImage")
                 )
 
                 if is_buyer_field and not is_shared:
@@ -692,6 +700,19 @@ def extract_translatable_strings_from_doc(
                     cal = _as_dict(prop.get("calendar"))
                     rec(cal.get("title"), "buyer_label", f"T{t_idx}:Layer[{lid}].calendar.title")
                     rec(cal.get("toggleTitle"), "buyer_label", f"T{t_idx}:Layer[{lid}].calendar.toggleTitle")
+                elif ltype == "aiPreview":
+                    aip = _as_dict(prop.get("ai_preview"))
+                    rec(aip.get("title"), "buyer_label", f"T{t_idx}:Layer[{lid}].ai_preview.title")
+                    rec(aip.get("remark"), "buyer_hint", f"T{t_idx}:Layer[{lid}].ai_preview.remark")
+                    p_aip = _as_dict(_as_dict(_as_dict(prop.get("pixozy")).get("config")).get("aiPreview"))
+                    rec(p_aip.get("remark"), "buyer_hint", f"T{t_idx}:Layer[{lid}].property.pixozy.config.aiPreview.remark")
+                    if isinstance(sl, dict):
+                        sl_aip = _as_dict(_as_dict(sl.get("config")).get("aiPreview"))
+                        rec(sl_aip.get("remark"), "buyer_hint", f"schema.layer[{lid}].config.aiPreview.remark")
+                elif ltype == "multiImage":
+                    mi = _as_dict(prop.get("multi_image"))
+                    rec(mi.get("text"), "buyer_label", f"T{t_idx}:Layer[{lid}].multi_image.text")
+                    rec(mi.get("remark"), "buyer_hint", f"T{t_idx}:Layer[{lid}].multi_image.remark")
 
         # Also extract visible clipart_categories / resource category & choice names (supports flat + 2D wrappers)
         cat_entries = _iter_resource_category_entries(artwork)
@@ -774,6 +795,28 @@ def _translate_field(
     return None
 
 
+def _sync_ai_preview_prompt_tokens(
+    prompt: Any,
+    renamed_aliases: Dict[str, str],
+    stats: Dict[str, int],
+) -> Any:
+    """Update {OldLabel} -> {NewLabel} tokens inside aiPreview prompts without touching English prompt prose."""
+    if not isinstance(prompt, str) or not prompt or not renamed_aliases:
+        return prompt
+
+    def _repl(match: re.Match[str]) -> str:
+        tok = match.group(1).strip()
+        if not tok or tok.isdigit() or tok == "当前上传图片":
+            return match.group(0)
+        new_tok = renamed_aliases.get(tok)
+        if new_tok and new_tok != tok:
+            stats["ai_prompt_tokens_synced"] += 1
+            return "{" + new_tok + "}"
+        return match.group(0)
+
+    return AI_PREVIEW_PLACEHOLDER_RE.sub(_repl, prompt)
+
+
 def apply_translations_to_doc(
     raw_doc: Dict[str, Any],
     mapping: Dict[str, str],
@@ -785,8 +828,13 @@ def apply_translations_to_doc(
 
     doc = copy.deepcopy(raw_doc)
     fmt, artwork, canonical_schema = unwrap_pixozy_manifest(doc)
-    stats: Dict[str, int] = {"fields_updated": 0, "condition_strings_synced": 0}
+    stats: Dict[str, int] = {
+        "fields_updated": 0,
+        "condition_strings_synced": 0,
+        "ai_prompt_tokens_synced": 0,
+    }
     renamed_option_names_by_layer: Dict[str, Dict[str, str]] = {}
+    renamed_schema_prompt_aliases: Dict[str, str] = {}
 
     if isinstance(artwork, dict):
         _translate_field(artwork, "name", mapping, stats)
@@ -819,7 +867,9 @@ def apply_translations_to_doc(
                     if isinstance(txt_cfg, dict):
                         _translate_field(txt_cfg, "defaultValue", mapping, stats)
                 continue
-            _translate_field(sl, "label", mapping, stats)
+            res_lbl = _translate_field(sl, "label", mapping, stats)
+            if res_lbl:
+                renamed_schema_prompt_aliases[res_lbl[0]] = res_lbl[1]
             _translate_field(sl, "placeholder", mapping, stats)
             _translate_field(sl, "helpText", mapping, stats)
             if ltype == "option":
@@ -832,12 +882,30 @@ def apply_translations_to_doc(
                 txt_cfg = cfg.get("text")
                 if isinstance(txt_cfg, dict):
                     _translate_field(txt_cfg, "defaultValue", mapping, stats)
+            elif ltype == "aiPreview":
+                aip_cfg = cfg.get("aiPreview")
+                if isinstance(aip_cfg, dict):
+                    _translate_field(aip_cfg, "remark", mapping, stats)
+            elif ltype == "multiImage":
+                mi_cfg = cfg.get("multiImage")
+                if isinstance(mi_cfg, dict):
+                    _translate_field(mi_cfg, "remark", mapping, stats)
+        if renamed_schema_prompt_aliases:
+            for sl in canonical_schema.get("layers") or []:
+                if not isinstance(sl, dict) or sl.get("type") != "aiPreview":
+                    continue
+                aip_cfg = _as_dict(sl.get("config")).get("aiPreview")
+                if isinstance(aip_cfg, dict) and isinstance(aip_cfg.get("prompt"), str):
+                    aip_cfg["prompt"] = _sync_ai_preview_prompt_tokens(
+                        aip_cfg["prompt"], renamed_schema_prompt_aliases, stats
+                    )
     elif isinstance(artwork, dict):
         visible_clipart_cat_ids: Set[int] = set()
         templates = artwork.get("templates") if isinstance(artwork.get("templates"), list) else []
         for t_idx, tpl in enumerate(templates):
             if not isinstance(tpl, dict) or not isinstance(tpl.get("layers"), list):
                 continue
+            tpl_renamed_prompt_aliases: Dict[str, str] = {}
             for layer in tpl["layers"]:
                 if not isinstance(layer, dict):
                     continue
@@ -879,6 +947,8 @@ def apply_translations_to_doc(
                 if _is_layer_internal_or_hidden(layer, sl):
                     continue
 
+                old_prompt_label = _resolve_ai_preview_layer_prompt_label(layer) if ltype != "aiPreview" else ""
+
                 is_shared = _as_dict(prop.get("anotherLayer")).get("layer") is not None or (
                     isinstance(sl, dict) and bool(sl.get("sharedSourceLayerId"))
                 )
@@ -891,17 +961,25 @@ def apply_translations_to_doc(
                     or is_editable_text
                     or (ltype == "image" and img_opt in (1, 2, 3))
                     or (ltype == "calendar")
+                    or (ltype == "aiPreview")
+                    or (ltype == "multiImage")
                 )
 
                 if is_buyer_field and not is_shared:
-                    _translate_field(layer, "title", mapping, stats)
+                    res_t = _translate_field(layer, "title", mapping, stats)
+                    if res_t and ltype != "aiPreview":
+                        tpl_renamed_prompt_aliases[res_t[0]] = res_t[1]
                     p_meta = prop.get("pixozy")
                     if isinstance(p_meta, dict):
-                        _translate_field(p_meta, "label", mapping, stats)
+                        res_pl = _translate_field(p_meta, "label", mapping, stats)
+                        if res_pl and ltype != "aiPreview":
+                            tpl_renamed_prompt_aliases[res_pl[0]] = res_pl[1]
                         _translate_field(p_meta, "placeholder", mapping, stats)
                         _translate_field(p_meta, "helpText", mapping, stats)
                     if isinstance(sl, dict):
-                        _translate_field(sl, "label", mapping, stats)
+                        res_sl = _translate_field(sl, "label", mapping, stats)
+                        if res_sl and ltype != "aiPreview":
+                            tpl_renamed_prompt_aliases[res_sl[0]] = res_sl[1]
                         _translate_field(sl, "placeholder", mapping, stats)
                         _translate_field(sl, "helpText", mapping, stats)
 
@@ -914,7 +992,9 @@ def apply_translations_to_doc(
                     ind = prop.get(ind_key)
                     if isinstance(ind, dict):
                         if not is_shared:
-                            _translate_field(ind, "title", mapping, stats)
+                            res_it = _translate_field(ind, "title", mapping, stats)
+                            if res_it:
+                                tpl_renamed_prompt_aliases[res_it[0]] = res_it[1]
                             _translate_field(ind, "toggleTitle", mapping, stats)
                             _translate_field(ind, "placeholder", mapping, stats)
                             _translate_field(ind, "helpText", mapping, stats)
@@ -932,7 +1012,9 @@ def apply_translations_to_doc(
                 elif ltype == "option":
                     bo = prop.get("base_option")
                     if isinstance(bo, dict):
-                        _translate_field(bo, "text", mapping, stats)
+                        res_bo = _translate_field(bo, "text", mapping, stats)
+                        if res_bo:
+                            tpl_renamed_prompt_aliases[res_bo[0]] = res_bo[1]
                         apidata = _as_dict(bo.get("category")).get("apidata")
                         if isinstance(apidata, list):
                             for item in apidata:
@@ -956,12 +1038,16 @@ def apply_translations_to_doc(
                 elif ltype == "image" and img_opt in (1, 2, 3):
                     inv = prop.get("individuation_image")
                     if isinstance(inv, dict):
-                        _translate_field(inv, "title", mapping, stats)
+                        res_inv = _translate_field(inv, "title", mapping, stats)
+                        if res_inv:
+                            tpl_renamed_prompt_aliases[res_inv[0]] = res_inv[1]
                         _translate_field(inv, "toggleTitle", mapping, stats)
                     if img_opt == 1:
                         cl = prop.get("clipart")
                         if isinstance(cl, dict):
-                            _translate_field(cl, "title", mapping, stats)
+                            res_cl = _translate_field(cl, "title", mapping, stats)
+                            if res_cl:
+                                tpl_renamed_prompt_aliases[res_cl[0]] = res_cl[1]
                             _translate_field(cl, "placeholder", mapping, stats)
                             cat = _as_dict(cl.get("category"))
                             if _is_pos_int(cat.get("valueCategoryId")):
@@ -972,7 +1058,9 @@ def apply_translations_to_doc(
                     elif img_opt == 2:
                         cg = prop.get("clipartGroup")
                         if isinstance(cg, dict):
-                            _translate_field(cg, "title", mapping, stats)
+                            res_cg = _translate_field(cg, "title", mapping, stats)
+                            if res_cg:
+                                tpl_renamed_prompt_aliases[res_cg[0]] = res_cg[1]
                             _translate_field(cg, "placeholder", mapping, stats)
                             root_cid = _as_dict(cg.get("group")).get("valueCategoryId")
                             if _is_pos_int(root_cid):
@@ -985,8 +1073,64 @@ def apply_translations_to_doc(
                 elif ltype == "calendar":
                     cal = prop.get("calendar")
                     if isinstance(cal, dict):
-                        _translate_field(cal, "title", mapping, stats)
+                        res_cal = _translate_field(cal, "title", mapping, stats)
+                        if res_cal:
+                            tpl_renamed_prompt_aliases[res_cal[0]] = res_cal[1]
                         _translate_field(cal, "toggleTitle", mapping, stats)
+                elif ltype == "aiPreview":
+                    aip = prop.get("ai_preview")
+                    if isinstance(aip, dict):
+                        _translate_field(aip, "title", mapping, stats)
+                        _translate_field(aip, "remark", mapping, stats)
+                    p_aip = _as_dict(_as_dict(prop.get("pixozy")).get("config")).get("aiPreview")
+                    if isinstance(p_aip, dict):
+                        _translate_field(p_aip, "remark", mapping, stats)
+                    if isinstance(sl, dict):
+                        sl_aip = _as_dict(sl.get("config")).get("aiPreview")
+                        if isinstance(sl_aip, dict):
+                            _translate_field(sl_aip, "remark", mapping, stats)
+                elif ltype == "multiImage":
+                    mi = prop.get("multi_image")
+                    if isinstance(mi, dict):
+                        res_mi = _translate_field(mi, "text", mapping, stats)
+                        if res_mi:
+                            tpl_renamed_prompt_aliases[res_mi[0]] = res_mi[1]
+                        _translate_field(mi, "remark", mapping, stats)
+
+                if old_prompt_label:
+                    new_prompt_label = _resolve_ai_preview_layer_prompt_label(layer)
+                    if new_prompt_label and new_prompt_label != old_prompt_label:
+                        tpl_renamed_prompt_aliases[old_prompt_label] = new_prompt_label
+
+            # Sync {LayerLabel} tokens inside aiPreview prompts on this template after label translations
+            if tpl_renamed_prompt_aliases:
+                if t_idx == 0:
+                    renamed_schema_prompt_aliases.update(tpl_renamed_prompt_aliases)
+                for layer in tpl["layers"]:
+                    if not isinstance(layer, dict) or layer.get("type") != "aiPreview":
+                        continue
+                    l_prop = _as_dict(layer.get("property"))
+                    l_aip = l_prop.get("ai_preview")
+                    if isinstance(l_aip, dict) and isinstance(l_aip.get("prompt"), str):
+                        l_aip["prompt"] = _sync_ai_preview_prompt_tokens(
+                            l_aip["prompt"], tpl_renamed_prompt_aliases, stats
+                        )
+                    p_aip = _as_dict(_as_dict(l_prop.get("pixozy")).get("config")).get("aiPreview")
+                    if isinstance(p_aip, dict) and isinstance(p_aip.get("prompt"), str):
+                        p_aip["prompt"] = _sync_ai_preview_prompt_tokens(
+                            p_aip["prompt"], tpl_renamed_prompt_aliases, stats
+                        )
+
+        # Also sync canonical pixozy.schema aiPreview prompts (Admin artwork.json format)
+        if renamed_schema_prompt_aliases and isinstance(canonical_schema, dict):
+            for sl in canonical_schema.get("layers") or []:
+                if not isinstance(sl, dict) or sl.get("type") != "aiPreview":
+                    continue
+                sl_aip = _as_dict(sl.get("config")).get("aiPreview")
+                if isinstance(sl_aip, dict) and isinstance(sl_aip.get("prompt"), str):
+                    sl_aip["prompt"] = _sync_ai_preview_prompt_tokens(
+                        sl_aip["prompt"], renamed_schema_prompt_aliases, stats
+                    )
 
         # Translate visible clipart_categories / resource entries (supports flat + 2D wrappers)
         cat_entries = _iter_resource_category_entries(artwork)
@@ -1225,6 +1369,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             print(f"输出 ZIP: {out_path} | 目标语种: {target_loc or '未指定'}")
             print(
                 f"• 已同步更新字段: {stats['fields_updated']} 处 | 同步条件文案: {stats['condition_strings_synced']} 处 | "
+                f"同步 AI 提示词变量: {stats.get('ai_prompt_tokens_synced', 0)} 处 | "
                 f"替换字体: {stats['fonts_replaced']} 个 | 输出加密: {stats.get('output_encryption', 'none')}"
             )
             compat = summary.get("compatibility") if isinstance(summary.get("compatibility"), dict) else {}

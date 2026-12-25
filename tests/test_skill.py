@@ -756,7 +756,7 @@ class TestPixozySkillScripts(unittest.TestCase):
         sys.path.insert(0, str(launch_scripts))
         from validate_store_csv import read_skill_version as launch_ver, validate_store_csv
 
-        self.assertEqual(launch_ver(), "2.6.1")
+        self.assertEqual(launch_ver(), "2.6.2")
 
         with tempfile.TemporaryDirectory() as tmp:
             t = Path(tmp)
@@ -2170,7 +2170,7 @@ class TestPixozySkillScripts(unittest.TestCase):
         launch_dir = repo_root / "skills/pixozy-storefront-launch-qa"
 
         # 1. Version parity across VERSION files, SKILL.md frontmatter/headings, README & CHANGELOG
-        expected = "2.6.1"
+        expected = "2.6.2"
         self.assertEqual((builder_dir / "VERSION").read_text(encoding="utf-8").strip(), expected)
         self.assertEqual((launch_dir / "VERSION").read_text(encoding="utf-8").strip(), expected)
         builder_skill = (builder_dir / "SKILL.md").read_text(encoding="utf-8")
@@ -2685,6 +2685,473 @@ class TestPixozySkillScripts(unittest.TestCase):
             ec, wc, _ = validate_zip(clean_zip, target_locale="de")
             self.assertEqual(ec, [], ec)
             self.assertFalse(any("untranslated English" in w for w in wc), wc)
+
+    def test_v262_ai_preview_canvas_image_validation_and_no_previewshow_fp(self):
+        """Regression for v2.6.2 P1: real-engine aiPreview/canvasImage/textDepth checks and no previewShow=false FP on AI-variable text layers."""
+        def _build_base_ai_canvas_doc():
+            return {
+                "name": "Irish Metal Sign AI",
+                "width": 1600,
+                "high": 1600,
+                "dpi": 150,
+                "preview_image": "/uploads/pixozy/metal/cover.png",
+                "font": [],
+                "plan_config": {
+                    "imported_previews": {
+                        "images": [
+                            {
+                                "id": 1,
+                                "image_url": "/uploads/pixozy/metal/transparent-800x800.png",
+                                "width": 800,
+                                "height": 800,
+                                "layers": [
+                                    {"id": 1, "rect": {"left": 0, "top": 0, "width": 800, "height": 800, "angle": 0}}
+                                ],
+                            }
+                        ]
+                    }
+                },
+                "templates": [
+                    {
+                        "tid": 1,
+                        "name": "Front",
+                        "layers": [
+                            {
+                                "id": 601,
+                                "layer_id": 601,
+                                "index_layer": 5,
+                                "visible": 1,
+                                "title": "Generate AI Metal Sign Preview",
+                                "type": "aiPreview",
+                                "tools": {
+                                    "type": "aiPreview",
+                                    "left": 210,
+                                    "top": 120,
+                                    "width": 1180,
+                                    "height": 1280,
+                                },
+                                "property": {
+                                    "ai_preview": {
+                                        "title": "Generate AI Metal Sign Preview",
+                                        "remark": "Click to generate your welded sign.",
+                                        "requiredOn": True,
+                                        "baseImage": "/uploads/pixozy/metal/ref-sign.png",
+                                        "prompt": "Using [底图], replace the name with \"{Enter Name}\" in welded gold metal.",
+                                        "allowRegenerate": True,
+                                        "allowPurchaseWithoutPreview": False,
+                                        "canvasImage": {
+                                            "fit": "contain",
+                                            "alignment": 4,
+                                            "trimTransparent": True,
+                                            "previewShow": True,
+                                            "renderToCanvas": True,
+                                            "renderToMirrorCanvas": True,
+                                            "hideLayerIds": ["201", "401"],
+                                        },
+                                    }
+                                },
+                            },
+                            {
+                                "id": 501,
+                                "layer_id": 501,
+                                "index_layer": 4,
+                                "visible": 1,
+                                "title": "Add-On Upgrade",
+                                "type": "option",
+                                "tools": {"type": "option"},
+                                "property": {
+                                    "base_option": {
+                                        "text": "Add-On Upgrade",
+                                        "priceOn": True,
+                                        "price": {"value": [{"id": 1, "price": 2.99}]},
+                                        "category": {"apidata": [{"id": 1, "name": "Priority Production"}]},
+                                    }
+                                },
+                            },
+                            {
+                                "id": 401,
+                                "layer_id": 401,
+                                "index_layer": 3,
+                                "visible": 1,
+                                "title": "Enter Name",
+                                "type": "text",
+                                "tools": {
+                                    "type": "text",
+                                    "left": 800,
+                                    "top": 1150,
+                                    "width": 600,
+                                    "height": 120,
+                                    "text": "Graham",
+                                },
+                                "property": {
+                                    "base_text": {
+                                        "text": "Graham",
+                                        "option": 1,
+                                        "previewShow": False,
+                                        "renderToCanvas": False,
+                                        "renderToMirrorCanvas": False,
+                                    },
+                                    "individuation_text": {
+                                        "option": 1,
+                                        "inputType": 1,
+                                        "inputParse": 1,
+                                        "inputLimit": 15,
+                                        "title": "Enter Name",
+                                    },
+                                },
+                            },
+                            {
+                                "id": 201,
+                                "layer_id": 201,
+                                "index_layer": 2,
+                                "visible": 1,
+                                "title": "Sample Sign",
+                                "type": "image",
+                                "tools": {
+                                    "type": "image",
+                                    "src": "/uploads/pixozy/metal/ref-sign.png",
+                                    "left": 210,
+                                    "top": 120,
+                                    "width": 1180,
+                                    "height": 1280,
+                                },
+                                "property": {
+                                    "individuation_image": {
+                                        "option": 0,
+                                        "previewShow": True,
+                                        "renderToCanvas": True,
+                                        "renderToMirrorCanvas": True,
+                                    }
+                                },
+                            },
+                            {
+                                "id": 101,
+                                "layer_id": 101,
+                                "index_layer": 1,
+                                "visible": 1,
+                                "title": "Wall Backdrop",
+                                "type": "image",
+                                "tools": {
+                                    "type": "image",
+                                    "src": "/uploads/pixozy/metal/bg-wall.png",
+                                    "left": 0,
+                                    "top": 0,
+                                    "width": 1600,
+                                    "height": 1600,
+                                },
+                                "property": {
+                                    "individuation_image": {
+                                        "option": 0,
+                                        "previewShow": True,
+                                        "renderToCanvas": False,
+                                        "renderToMirrorCanvas": False,
+                                    }
+                                },
+                            },
+                        ],
+                    }
+                ],
+            }
+
+        def _pack_doc(stage_root: Path, name: str, doc: dict) -> Path:
+            stage = stage_root / name
+            info_path = stage / "uploads/custom/export/info.txt"
+            info_path.parent.mkdir(parents=True, exist_ok=True)
+            info_path.write_text(json.dumps(doc), encoding="utf-8")
+            write_transparent_png(stage / "uploads/pixozy/metal/cover.png", 800, 800)
+            write_transparent_png(stage / "uploads/pixozy/metal/transparent-800x800.png", 800, 800)
+            write_transparent_png(stage / "uploads/pixozy/metal/ref-sign.png", 1180, 1280)
+            write_transparent_png(stage / "uploads/pixozy/metal/bg-wall.png", 1600, 1600)
+            out_zip = stage_root / f"{name}.zip"
+            pack_zip(stage, out_zip)
+            return out_zip
+
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            # 1. Valid aiPreview + canvasImage + AI-bound previewShow=false text passes with 0 errors, 0 warnings
+            clean_doc = _build_base_ai_canvas_doc()
+            errs, warns, _ = validate_zip(_pack_doc(t, "clean", clean_doc))
+            self.assertEqual(errs, [], errs)
+            self.assertEqual(warns, [], warns)
+
+            # 2. Broken aiPreview + canvasImage mutations must all be rejected as [ERROR]
+            bad_doc = _build_base_ai_canvas_doc()
+            aip_layer = bad_doc["templates"][0]["layers"][0]
+            aip_layer["tools"]["width"] = 0
+            aip = aip_layer["property"]["ai_preview"]
+            aip["baseImage"] = ""
+            aip["prompt"] = "Render {Ghost Name} and {Hidden Field} onto sign"
+            aip["outputLayerIds"] = ["401"]  # non-image target + mutual exclusion with canvasImage
+            aip["canvasImage"]["fit"] = "stretch"
+            aip["canvasImage"]["alignment"] = 9
+            aip["canvasImage"]["previewShow"] = False
+            aip["canvasImage"]["renderToCanvas"] = False
+            aip["canvasImage"]["renderToMirrorCanvas"] = False
+            aip["canvasImage"]["hideLayerIds"] = ["501", "999"]  # option layer + missing layer
+            # Hidden layer referenced by prompt
+            bad_doc["templates"][0]["layers"].append({
+                "id": 402,
+                "layer_id": 402,
+                "index_layer": 0,
+                "visible": 0,
+                "title": "Hidden Field",
+                "type": "text",
+                "tools": {"type": "text", "left": 100, "top": 100, "width": 200, "height": 50, "text": "x"},
+                "property": {"base_text": {"text": "x", "option": 1}, "individuation_text": {"option": 1, "inputType": 1, "title": "Hidden Field"}},
+            })
+            # Duplicate aiPreview layer
+            bad_doc["templates"][0]["layers"].append({
+                "id": 602,
+                "layer_id": 602,
+                "index_layer": 6,
+                "visible": 1,
+                "title": "Second AI",
+                "type": "aiPreview",
+                "tools": {"type": "aiPreview", "left": 0, "top": 0, "width": 800, "height": 800},
+                "property": {"ai_preview": {"baseImage": "/uploads/pixozy/metal/ref-sign.png", "prompt": "Duplicate {Enter Name}"}},
+            })
+            b_errs, _, _ = validate_zip(_pack_doc(t, "bad", bad_doc))
+            for expected_substr in (
+                "ai_preview.baseImage is required",
+                "token '{Ghost Name}' does not match",
+                "token '{Hidden Field}' references a hidden/invisible layer",
+                "outputLayerIds[0] '401' must reference an image layer",
+                "cannot be combined with ai_preview.outputLayerIds",
+                "requires exactly 1 aiPreview layer",
+                "tools.width and tools.height in 1..32768",
+                "canvasImage.fit must be 'contain' or 'cover'",
+                "canvasImage.alignment must be an integer 0..8",
+                "at least one of previewShow, renderToCanvas, or renderToMirrorCanvas",
+                "hideLayerIds[0] '501' must reference a text, paragraph, or image layer",
+                "hideLayerIds[1] '999' does not match any layer id",
+            ):
+                self.assertTrue(any(expected_substr in e for e in b_errs), f"Missing error {expected_substr!r} in {b_errs}")
+
+            # 3. allowPurchaseWithoutPreview=true + canvasImage.renderToCanvas=true without printable fallback -> ERROR
+            no_fb_doc = _build_base_ai_canvas_doc()
+            no_fb_doc["templates"][0]["layers"][0]["property"]["ai_preview"]["allowPurchaseWithoutPreview"] = True
+            no_fb_doc["templates"][0]["layers"][3]["property"]["individuation_image"]["renderToCanvas"] = False
+            nf_errs, _, _ = validate_zip(_pack_doc(t, "nofb", no_fb_doc))
+            self.assertTrue(any("allowPurchaseWithoutPreview=true" in e for e in nf_errs), nf_errs)
+
+            # 4. base_text.textDepth valid vs invalid bounds & incompatibility
+            td_ok_doc = _build_base_ai_canvas_doc()
+            td_ok_doc["templates"][0]["layers"][2]["property"]["base_text"]["textDepth"] = {
+                "material": "metal",
+                "depth": 12,
+                "bevel": 4,
+                "angle": 125,
+                "light": 315,
+                "side": "#7a5210",
+                "sideMode": "fixed",
+                "production": False,
+            }
+            td_ok_errs, _, _ = validate_zip(_pack_doc(t, "td_ok", td_ok_doc))
+            self.assertEqual(td_ok_errs, [], td_ok_errs)
+
+            td_bad_doc = copy.deepcopy(td_ok_doc)
+            td_bad_doc["templates"][0]["layers"][2]["tools"]["shadowEnabled"] = True
+            td_bad_doc["templates"][0]["layers"][2]["property"]["base_text"]["textDepth"]["depth"] = 50
+            td_bad_doc["templates"][0]["layers"][2]["property"]["base_text"]["textDepth"]["material"] = "chrome"
+            td_bad_errs, _, _ = validate_zip(_pack_doc(t, "td_bad", td_bad_doc))
+            self.assertTrue(any("textDepth.depth" in e for e in td_bad_errs), td_bad_errs)
+            self.assertTrue(any("textDepth.material" in e for e in td_bad_errs), td_bad_errs)
+            self.assertTrue(any("textDepth requires plain or curved text" in e for e in td_bad_errs), td_bad_errs)
+
+    def test_v262_localize_ai_preview_title_remark_and_prompt_token_sync(self):
+        """Regression for v2.6.2 P0/P2: localizing labels rewrites {OldLabel} -> {NewLabel} in aiPreview prompts while preserving English prose & numeric IDs."""
+        from localize_pixozy_zip import apply_translations_to_doc, extract_translatable_strings_from_doc
+
+        doc = {
+            "name": "Irish Metal Sign",
+            "width": 1600,
+            "high": 1600,
+            "dpi": 150,
+            "font": [],
+            "templates": [
+                {
+                    "tid": 1,
+                    "name": "Front",
+                    "layers": [
+                        {
+                            "id": 601,
+                            "layer_id": 601,
+                            "index_layer": 3,
+                            "visible": 1,
+                            "title": "Generate AI Metal Sign Preview",
+                            "type": "aiPreview",
+                            "tools": {"type": "aiPreview", "left": 210, "top": 120, "width": 1180, "height": 1280},
+                            "property": {
+                                "ai_preview": {
+                                    "title": "Generate AI Metal Sign Preview",
+                                    "remark": "Enter your name and click Preview.",
+                                    "requiredOn": True,
+                                    "baseImage": "/uploads/pixozy/metal/ref-sign.png",
+                                    "prompt": "Using [底图], weld \"{Enter Name}\" in {401} gold letters matching {Enter Name} style.",
+                                    "allowRegenerate": True,
+                                    "allowPurchaseWithoutPreview": False,
+                                    "canvasImage": {
+                                        "fit": "contain",
+                                        "alignment": 4,
+                                        "trimTransparent": True,
+                                        "previewShow": True,
+                                        "renderToCanvas": True,
+                                        "renderToMirrorCanvas": True,
+                                        "hideLayerIds": ["201", "401"],
+                                    },
+                                },
+                                "pixozy": {
+                                    "label": "Generate AI Metal Sign Preview",
+                                    "config": {
+                                        "aiPreview": {
+                                            "remark": "Enter your name and click Preview.",
+                                            "prompt": "Using [底图], weld \"{Enter Name}\" in {401} gold letters.",
+                                        }
+                                    },
+                                },
+                            },
+                        },
+                        {
+                            "id": 401,
+                            "layer_id": 401,
+                            "index_layer": 2,
+                            "visible": 1,
+                            "title": "Enter Name",
+                            "type": "text",
+                            "tools": {"type": "text", "left": 800, "top": 1150, "width": 600, "height": 120, "text": "Graham"},
+                            "property": {
+                                "base_text": {
+                                    "text": "Graham",
+                                    "option": 1,
+                                    "previewShow": False,
+                                    "renderToCanvas": False,
+                                    "renderToMirrorCanvas": False,
+                                },
+                                "individuation_text": {
+                                    "option": 1,
+                                    "inputType": 1,
+                                    "inputParse": 1,
+                                    "inputLimit": 15,
+                                    "title": "Enter Name",
+                                },
+                            },
+                        },
+                        {
+                            "id": 201,
+                            "layer_id": 201,
+                            "index_layer": 1,
+                            "visible": 1,
+                            "title": "Sample Sign",
+                            "type": "image",
+                            "tools": {"type": "image", "src": "/uploads/pixozy/metal/ref-sign.png", "left": 210, "top": 120, "width": 1180, "height": 1280},
+                            "property": {"individuation_image": {"option": 0, "previewShow": True, "renderToCanvas": True}},
+                        },
+                    ],
+                }
+            ],
+            "pixozy": {
+                "schema": {
+                    "name": "Irish Metal Sign",
+                    "layers": [
+                        {
+                            "id": "601",
+                            "type": "aiPreview",
+                            "label": "Generate AI Metal Sign Preview",
+                            "config": {
+                                "aiPreview": {
+                                    "remark": "Enter your name and click Preview.",
+                                    "prompt": "Using [底图], weld \"{Enter Name}\" in {401} gold letters.",
+                                }
+                            },
+                        },
+                        {
+                            "id": "401",
+                            "type": "text",
+                            "label": "Enter Name",
+                            "config": {"text": {"defaultValue": "Graham"}},
+                        },
+                    ],
+                }
+            },
+        }
+
+        extracted = extract_translatable_strings_from_doc(doc, "de")
+        by_src = {e["source"]: e for e in extracted["entries"]}
+        self.assertIn("Generate AI Metal Sign Preview", by_src)
+        self.assertIn("Enter your name and click Preview.", by_src)
+        self.assertIn("Enter Name", by_src)
+        self.assertIn("T0:Layer[601].ai_preview.title", by_src["Generate AI Metal Sign Preview"]["locations"])
+        self.assertIn("T0:Layer[601].ai_preview.remark", by_src["Enter your name and click Preview."]["locations"])
+        # English AI prompt prose must NEVER be extracted for translation
+        self.assertNotIn(
+            'Using [底图], weld "{Enter Name}" in {401} gold letters matching {Enter Name} style.',
+            by_src,
+        )
+
+        mapping = {
+            "Irish Metal Sign": "Irisches Metallschild",
+            "Generate AI Metal Sign Preview": "KI-Metallschild-Vorschau erstellen",
+            "Enter your name and click Preview.": "Namen eingeben und auf Vorschau klicken.",
+            "Enter Name": "Namen eingeben",
+            "Graham": "Müller",
+        }
+        localized, stats = apply_translations_to_doc(doc, mapping)
+        self.assertGreaterEqual(stats["ai_prompt_tokens_synced"], 4)
+
+        aip_l = localized["templates"][0]["layers"][0]
+        self.assertEqual(aip_l["title"], "KI-Metallschild-Vorschau erstellen")
+        self.assertEqual(aip_l["property"]["ai_preview"]["title"], "KI-Metallschild-Vorschau erstellen")
+        self.assertEqual(aip_l["property"]["ai_preview"]["remark"], "Namen eingeben und auf Vorschau klicken.")
+        self.assertEqual(
+            aip_l["property"]["ai_preview"]["prompt"],
+            'Using [底图], weld "{Namen eingeben}" in {401} gold letters matching {Namen eingeben} style.',
+        )
+        self.assertEqual(
+            aip_l["property"]["pixozy"]["config"]["aiPreview"]["prompt"],
+            'Using [底图], weld "{Namen eingeben}" in {401} gold letters.',
+        )
+        self.assertEqual(
+            localized["pixozy"]["schema"]["layers"][0]["config"]["aiPreview"]["prompt"],
+            'Using [底图], weld "{Namen eingeben}" in {401} gold letters.',
+        )
+
+        # Standalone canonical_pixozy_schema format also syncs {OldLabel} -> {NewLabel}
+        standalone_schema = copy.deepcopy(doc["pixozy"]["schema"])
+        standalone_schema["version"] = 1
+        loc_schema, schema_stats = apply_translations_to_doc(standalone_schema, mapping)
+        self.assertEqual(schema_stats["ai_prompt_tokens_synced"], 1)
+        self.assertEqual(
+            loc_schema["layers"][0]["config"]["aiPreview"]["prompt"],
+            'Using [底图], weld "{Namen eingeben}" in {401} gold letters.',
+        )
+        self.assertEqual(
+            loc_schema["layers"][0]["config"]["aiPreview"]["remark"],
+            "Namen eingeben und auf Vorschau klicken.",
+        )
+
+        # Untranslated ZIP catches ai_preview.title under --target-locale de; localized ZIP passes cleanly with 0 errors/warnings
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            ref_png = t / "ref.png"
+            write_transparent_png(ref_png, 1180, 1280)
+            ref_bytes = ref_png.read_bytes()
+
+            untrans_zip = t / "untrans.zip"
+            with zipfile.ZipFile(untrans_zip, "w") as zf:
+                zf.writestr("uploads/custom/export/info.txt", json.dumps(doc))
+                zf.writestr("uploads/pixozy/metal/ref-sign.png", ref_bytes)
+            eu, wu, _ = validate_zip(untrans_zip, target_locale="de")
+            self.assertEqual(eu, [], eu)
+            self.assertTrue(any("ai_preview.title='Generate AI Metal Sign Preview'" in w for w in wu), wu)
+
+            clean_zip = t / "clean.zip"
+            with zipfile.ZipFile(clean_zip, "w") as zf:
+                zf.writestr("uploads/custom/export/info.txt", json.dumps(localized))
+                zf.writestr("uploads/pixozy/metal/ref-sign.png", ref_bytes)
+            ec, wc, _ = validate_zip(clean_zip, target_locale="de")
+            self.assertEqual(ec, [], ec)
+            self.assertFalse(any("untranslated English" in w for w in wc), wc)
+            self.assertFalse(any("previewShow=false" in w for w in wc), wc)
 
 
 if __name__ == "__main__":
