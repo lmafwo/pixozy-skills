@@ -1,4 +1,4 @@
-# 02 · Pixozy Tools Export, Campaign Print-Area Sizing & Side-by-Side Visual QA
+# 02 · Pixozy Tools Export, Campaign Print-Area Sizing & Live Visual QA
 
 Most merchants using Pixozy have the **Pixozy Tools Chrome Extension (Pixozy 插件)** installed to export customization designs, import them into **Pixozy Admin**, and bind them to products in **Campaigns (`营销活动`)**.
 
@@ -61,9 +61,9 @@ When configuring **Pixozy Admin → Campaigns (`营销活动`) → Mockups / Pri
 
 ---
 
-## 4. The 6-Point Side-by-Side Live Visual QA Gate (与原链接逐项对比)
+## 4. The 6-Point Live Visual QA Gate & Post-QA Tab Cleanup (与原链接逐项对比，验完自动关标签)
 
-After saving the Campaign and binding it to your Shopify / Shoplazza / Shopline product, open **both** the **original reference product URL** and **your live storefront page** side-by-side in Chrome:
+After saving the Campaign and binding it to your Shopify / Shoplazza / Shopline product, alternate between the **existing `REF_TAB`** (original reference URL) and a **single `PREVIEW_TAB`** (live storefront preview) inside the same Chrome window — **do NOT spawn duplicate reference/preview tabs or a new Chrome window**! (Prefer reading the admin preview button's `href` into `PREVIEW_TAB`; if `target="_blank"` opens a popup, register it immediately as `task_owned` per [`05-chrome-tab-lifecycle-and-memory.md`](./05-chrome-tab-lifecycle-and-memory.md)):
 
 1. **Gallery Order & Position 1**:
    - Is `Position 1` a finished personalized hero showcase photo?
@@ -82,4 +82,7 @@ After saving the Campaign and binding it to your Shopify / Shoplazza / Shopline 
    - Click different thread colors, fonts, styles, and store variants (`Color` / `Size`).
    - Confirm preview updates immediately, no extra `Template` single-option field appears, and switching variants doesn't break text position or hide the name.
 6. **Production Output Check (`生产稿`)**:
-   - Open the artwork/order production preview in Pixozy Admin and confirm background lifestyle photos and preview-only sheens are **excluded**, leaving crisp transparent print/embroidery output ready for factory fulfillment.
+   - Open the artwork/order production preview in Pixozy Admin (`PIXOZY_ADMIN_TAB`) and confirm background lifestyle photos and preview-only sheens are **excluded**, leaving crisp transparent print/embroidery output ready for factory fulfillment.
+7. **Post-QA Automatic Tab Cleanup (Phase 5.5)**:
+   - **When all 6 points PASS (`预览检查无问题`)**: Re-query `list_pages` (never use stale numeric indices!), confirm `total_tabs >= 2` and no active `.crdownload` export, and **close BOTH `REF_TAB` AND `PREVIEW_TAB` plus every `task_owned` popup** (NEVER close pre-existing user `baseline_tabs`), leaving `0` temporary product tabs open while printing the clickable preview URL and the 1-line Chrome cleanup receipt in the final summary.
+   - **When any point FAILS**: Keep ONLY the single failing `PREVIEW_TAB` open for inspection/repair and close unneeded temporary tabs.

@@ -2,9 +2,19 @@
 
 All notable changes to `pixozy-skills` will be documented in this file.
 
-## [Unreleased]
+## [2.5.0] - 2026-12-25
+
+### Added
+- **Chrome Single-Window Tab Lifecycle, Reuse & Memory Hygiene Protocol (`skills/pixozy-storefront-launch-qa/references/05-chrome-tab-lifecycle-and-memory.md` & `SKILL.md`)**:
+  - **Zero New Windows / Zero Ad-Hoc Browser Launches**: Prohibits `open -a "Google Chrome"`, extra Playwright/Puppeteer launches, timeout retries via `new_page`, and OS AppleScript (`osascript`) so Codex stays zero-prompt and cross-platform.
+  - **`2 Anchor + 2 Temp Slot` Cap**: Separates reusable logged-in anchors (`STORE_ADMIN_TAB` matched by store host/handle + `PIXOZY_ADMIN_TAB` matched by `platform`/store, merged on Shopify embedded iframe) from temporary high-memory POD slots (`REF_TAB` + `PREVIEW_TAB`, max 1 each, swapped 1-for-1 across batch products to release Canvas/SPA renderer memory).
+  - **Tracking-Param-Only URL Normalization & Reuse Gate**: Strips only noise params (`utm_*`, `fbclid`, `gclid`, `ttclid`, `msclkid`, `st`, `spm`, `ref`, `shpxid`, `syclid`, `_pos`, `_sid`, `_ss`, trailing `/`, empty `#`) while strictly preserving routing/business params (`adminUiPath`, `platform`, `variant`, `id`, `preview_theme_id`, `shop`, `page`, `tab`).
+  - **5 Pre-Close Safety Guards**: Baseline user-tab whitelist protection (`baseline_tabs`, persisted to workspace-local `./.pixozy-tab-ledger.json` for batches `>= 2` to survive context compaction), fresh `list_pages` anti-index-drift URL/title verification before every `close_page`, `total_tabs >= 2` window-preservation guard, active Pixozy Tools `.crdownload` export guard, and admin dirty-form save guard.
+  - **Phase 5.5 Mandatory Post-QA Auto-Cleanup**: Once visual QA passes (`预览检查无问题`), automatically closes **BOTH `REF_TAB` AND `PREVIEW_TAB` plus all `target="_blank"` task popups** (leaving `0` temporary product tabs open while outputting the clickable preview URL and a 1-line cleanup receipt); on QA failure/block, keeps only the 1 failing/blocking tab open.
+  - **Host Environment Setup Guide**: Documents single-MCP attachment (`--browserUrl` / `--autoConnect`) to prevent new Chrome windows and Chrome `Memory Saver` whitelisting for `app.getpixozy.com` & store admins.
 
 ### Fixed
+- Replaced `"open both ... side-by-side"` wording in `pixozy-storefront-launch-qa/SKILL.md` and `references/02-pixozy-tools-campaign-and-visual-qa.md` with single-window alternating `REF_TAB` ↔ `PREVIEW_TAB` verification so agents do not spawn redundant tabs.
 - Localize static text and paragraph defaults and embedded option names. Skip invisible standalone schema layers and protect machine choices and numeric values during apply.
 - Reject translations that introduce new placeholders even when the source has none.
 

@@ -756,7 +756,7 @@ class TestPixozySkillScripts(unittest.TestCase):
         sys.path.insert(0, str(launch_scripts))
         from validate_store_csv import read_skill_version as launch_ver, validate_store_csv
 
-        self.assertEqual(launch_ver(), "2.4.0")
+        self.assertEqual(launch_ver(), "2.5.0")
 
         with tempfile.TemporaryDirectory() as tmp:
             t = Path(tmp)
@@ -2154,6 +2154,71 @@ class TestPixozySkillScripts(unittest.TestCase):
         self.assertEqual(l11["property"]["individuation_text"]["defaultValue"], "HANNAH")
         self.assertEqual(l11["property"]["pixozy"]["config"]["text"]["defaultValue"], "HANNAH")
         self.assertEqual(s11["config"]["text"]["defaultValue"], "HANNAH")
+
+    def test_v250_chrome_tab_lifecycle_protocol_and_link_integrity(self):
+        """Regression for v2.5.0: single-window 2+2 Chrome tab protocol, PASS closes preview+ref, version sync & markdown link integrity."""
+        import re
+
+        repo_root = Path(__file__).resolve().parents[1]
+        builder_dir = repo_root / "skills/pixozy-pod-model-builder"
+        launch_dir = repo_root / "skills/pixozy-storefront-launch-qa"
+
+        # 1. Version parity across VERSION files, SKILL.md frontmatter/headings, README & CHANGELOG
+        expected = "2.5.0"
+        self.assertEqual((builder_dir / "VERSION").read_text(encoding="utf-8").strip(), expected)
+        self.assertEqual((launch_dir / "VERSION").read_text(encoding="utf-8").strip(), expected)
+        builder_skill = (builder_dir / "SKILL.md").read_text(encoding="utf-8")
+        launch_skill = (launch_dir / "SKILL.md").read_text(encoding="utf-8")
+        readme = (repo_root / "README.md").read_text(encoding="utf-8")
+        changelog = (repo_root / "CHANGELOG.md").read_text(encoding="utf-8")
+
+        for label, text in (("builder SKILL.md", builder_skill), ("launch SKILL.md", launch_skill)):
+            self.assertIn(f'version: "{expected}"', text, label)
+            self.assertIn(f"`v{expected}`", text, label)
+        self.assertIn(f"`v{expected}`", readme)
+        self.assertIn(f"## [{expected}]", changelog)
+
+        # 2. Chrome Tab Lifecycle reference & core SKILL.md invariants
+        ref02 = (launch_dir / "references/02-pixozy-tools-campaign-and-visual-qa.md").read_text(encoding="utf-8")
+        ref05_path = launch_dir / "references/05-chrome-tab-lifecycle-and-memory.md"
+        self.assertTrue(ref05_path.is_file(), "Missing 05-chrome-tab-lifecycle-and-memory.md")
+        ref05 = ref05_path.read_text(encoding="utf-8")
+
+        # Ensure old tab-spawning wording is removed
+        self.assertNotIn("open **both**", launch_skill.lower())
+        self.assertNotIn("open **both**", ref02.lower())
+
+        # Required V2 protocol clauses in both SKILL.md and 05-chrome-tab-lifecycle-and-memory.md
+        for needle in (
+            "STORE_ADMIN_TAB",
+            "PIXOZY_ADMIN_TAB",
+            "REF_TAB",
+            "PREVIEW_TAB",
+            "baseline_tabs",
+            "adminUiPath",
+            "platform",
+            "total_tabs >= 2",
+            ".crdownload",
+            "./.pixozy-tab-ledger.json",
+            "osascript",
+            "预览检查无问题",
+            "Chrome 标签清理：",
+        ):
+            self.assertIn(needle, launch_skill, f"Missing '{needle}' in launch SKILL.md")
+            self.assertIn(needle, ref05, f"Missing '{needle}' in 05-chrome-tab-lifecycle-and-memory.md")
+
+        # Confirm PASS closes BOTH REF_TAB and PREVIEW_TAB (0 temp product tabs left)
+        self.assertIn("close_page` BOTH `REF_TAB` AND `PREVIEW_TAB`", launch_skill)
+        self.assertIn("close BOTH `REF_TAB` AND `PREVIEW_TAB`", ref02)
+        self.assertIn("Auto-close immediately when Phase 5 QA passes", ref05)
+
+        # 3. Every local markdown link in both SKILL.md files resolves to an existing path
+        link_re = re.compile(r"\]\((\.\.?/[^)#\s]+)\)")
+        for skill_file in (builder_dir / "SKILL.md", launch_dir / "SKILL.md"):
+            content = skill_file.read_text(encoding="utf-8")
+            for rel in link_re.findall(content):
+                resolved = (skill_file.parent / rel).resolve()
+                self.assertTrue(resolved.exists(), f"Broken link '{rel}' in {skill_file}")
 
 
 if __name__ == "__main__":

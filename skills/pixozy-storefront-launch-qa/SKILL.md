@@ -1,23 +1,24 @@
 ---
 name: pixozy-storefront-launch-qa
 metadata:
-  version: "2.4.0"
+  version: "2.5.0"
   repository: "https://github.com/lmafwo/pixozy-skills"
 description: >-
-  End-to-end POD product launch, store CSV generation/validation, Chrome admin
-  import, Pixozy Tools design export, Pixozy Campaign (营销活动) print-area
-  configuration, and side-by-side competitor visual QA for Shopify, Shoplazza
-  (店匠), and Shopline. Use whenever a merchant shares a reference/competitor
-  product URL to launch a similar personalized product in their own store,
-  generate and validate a universal Shopify-compatible CSV, control Chrome to
-  import and polish price/variants/copy/images in store admin, configure Pixozy
-  Campaign mockups & print areas, or audit why a live preview differs from the
-  reference (missing outer yellow/white border, blank mockup at Position 1,
-  wrong detail-image order, custom text not showing, or undersized
-  picture-in-picture preview).
+  End-to-end POD product launch, store CSV generation/validation, single-window
+  Chrome admin import with strict tab reuse & auto-cleanup, Pixozy Tools design
+  export, Pixozy Campaign (营销活动) print-area configuration, and competitor
+  visual QA for Shopify, Shoplazza (店匠), and Shopline. Use whenever a merchant
+  shares a reference/competitor product URL to launch a similar personalized
+  product in their own store, generate and validate a universal
+  Shopify-compatible CSV, control Chrome to import and polish
+  price/variants/copy/images in store admin without spawning duplicate
+  windows/tabs, configure Pixozy Campaign mockups & print areas, or audit why a
+  live preview differs from the reference (missing outer yellow/white border,
+  blank mockup at Position 1, wrong detail-image order, custom text not
+  showing, or undersized picture-in-picture preview).
 ---
 
-# Pixozy Storefront Launch & Visual QA (`v2.4.0`)
+# Pixozy Storefront Launch & Visual QA (`v2.5.0`)
 
 Launch personalized POD products from a **reference product URL** to a **verified live storefront** across **Shopify, Shoplazza (店匠), and Shopline** — pairing seamlessly with **`pixozy-pod-model-builder`** and the **Pixozy Tools** Chrome extension.
 
@@ -26,6 +27,22 @@ Launch personalized POD products from a **reference product URL** to a **verifie
 > 2. **Zero Unsolicited Network Calls**: Run all local scripts (`validate_store_csv.py`, `validate_pixozy_zip.py`, `diagnose_and_fix_pixozy_zip.py`, `localize_pixozy_zip.py`) **100% offline by default**. NEVER run `--check-update`, `--check-images`, `--check-remote-fonts`, `curl`, `git pull`, or live exchange-rate lookups unless the user explicitly asks! Only visit the exact reference URL and store admin URL provided by the user.
 > 3. **Keep Scraped Prices As-Is (价格按抓取原值，不做汇率换算)**: NEVER convert currencies, NEVER look up FX rates, and NEVER pause to ask about exchange rates! Take the exact scraped numeric price from the reference page, strip currency symbols (`$`/`€`/`£`), format with ASCII decimal dot (`29.99`, NEVER `29,99`), set `Published = FALSE` (Draft), and proceed directly without stalling.
 > 4. **Zero Unnecessary Confirmation Stops**: Do NOT interrupt mid-task for minor defaults or routine file writes; only pause for real blockers (e.g. store admin login credentials or explicit publish/delete approval).
+> 5. **Single-Window Chrome Tab Budget & Auto-Close (零新窗口、防重复开页、验完必关)**: Use ONLY native browser-tool calls (`list_pages` / `select_page` / `navigate` / `close_page` — NEVER AppleScript `osascript`, NEVER `open -a "Google Chrome"`, NEVER extra Playwright launches!). Follow the strict **`2 Anchor + 2 Temp Slot`** lifecycle below so Chrome RAM stays low and zero temporary product tabs remain after QA passes.
+
+---
+
+## Chrome Single-Window Tab & Memory Protocol (强制执行：不新开窗口、不重复开页、验完自动关)
+
+Full rules & host MCP/Memory Saver setup: [`references/05-chrome-tab-lifecycle-and-memory.md`](./references/05-chrome-tab-lifecycle-and-memory.md). Every browser step MUST obey these 6 iron rules:
+
+1. **Snapshot Baseline First**: Before opening any URL, run `list_pages` and record all pre-existing tabs as `baseline_tabs` (read-only whitelist — **NEVER auto-close user baseline tabs**; for batches of `>= 2` products, persist the ledger to workspace-local `./.pixozy-tab-ledger.json` to survive context compaction).
+2. **`2 Anchor + 2 Temp Slot` Cap (并发封顶)**:
+   - **Anchors (≤ 2, reuse in-place, never duplicate, keep at end)**: `STORE_ADMIN_TAB` (matched strictly by store host/handle — never cross-store!) + `PIXOZY_ADMIN_TAB` (`app.getpixozy.com` matched by `platform`/store; merged into `STORE_ADMIN_TAB` on Shopify embedded iframe). Confirm saved state before navigating in-place.
+   - **Temp Slots (≤ 2, auto-close when done)**: `REF_TAB` (max 1 competitor URL) + `PREVIEW_TAB` (max 1 live storefront preview). When switching to a different product, swap **1-for-1** (close old temp tab → open next) to free heavy Canvas/SPA renderer memory!
+3. **`List → Normalize → Dedup → Reuse` Before Opening**: Always call `list_pages` first. Strip **ONLY** tracking noise params (`utm_*`, `fbclid`, `gclid`, `ttclid`, `msclkid`, `st`, `spm`, `ref`, `shpxid`, `syclid`, `_pos`, `_sid`, `_ss`, trailing `/`, empty `#`) — **NEVER strip business/route params** (`adminUiPath`, `platform`, `variant`, `id`, `preview_theme_id`, `shop`, `page`, `tab`). Exact match → `select_page` immediately (never `new_page`); slow/timed-out pages → retry in-place (`reload` / `navigate`), NEVER `new_page`!
+4. **Capture `target="_blank"` Popups**: Prefer reading preview button `href` into `PREVIEW_TAB`. If a click spawns a popup tab, immediately diff `list_pages` and register it as `task_owned` so it is closed after QA.
+5. **Pre-Close Anti-Drift & Safety Guards**: NEVER close tabs by cached numeric indices (closing index `2` shifts `3 → 2`!). Always call fresh `list_pages`, verify target `URL + title` is `task_owned` (not `baseline_tabs`), verify `total_tabs >= 2` (never close the last tab in the window), and verify no active Pixozy Tools ZIP export / `.crdownload` is running before closing `REF_TAB`.
+6. **Mandatory Auto-Close When Preview QA Passes (`预览检查无问题 → 必须关闭`)**: Once Phase 5 visual QA passes, **close BOTH `REF_TAB` AND `PREVIEW_TAB` plus ALL task-owned popups** (leaving `0` temporary product tabs open; put the clickable storefront preview URL in the final text report). Keep ONLY a single failing/blocking tab open if QA fails or pauses on login. Print the 1-line cleanup receipt at the end.
 
 ---
 
@@ -43,7 +60,7 @@ Never mix up the two separate assets or use Pixozy Tools to export store product
 ## Standard 5-Phase Launch & QA Workflow
 
 ### Phase 1: Reference URL Deconstruction & Visual Spec Ledger (先对账，再动手)
-Before generating any CSV, image, or campaign config, open the reference product URL (via Chrome/browser control) and write a concise **Visual & Merchandising Ledger**:
+First call `list_pages` to capture `baseline_tabs` and check if the reference URL is already open (tracking-param normalized). Reuse the matching tab as `REF_TAB` — or open a single `REF_TAB` in the existing Chrome window (NEVER open a new Chrome window) — and write a concise **Visual & Merchandising Ledger**:
 1. **Visual Effects & Borders**: Does the reference have an **outer contour border** (e.g., yellow/white sticker or acrylic/block rim → `tools.imageContourBorder` or outer border layer), **text stroke/shadow**, **3D embroidery stitches**, **acrylic/LED glow**, or **custom alpha mask**? Record exact colors, thicknesses, and positions so nothing gets dropped!
 2. **Merchandising & Gallery Order**: Record exact image roles (`Position 1` = finished personalized hero showcase; `Position 2..N` = craft close-up, lifestyle/gift scenes, color/style showcase, size chart).
 3. **Customization Controls & Defaults**: List every buyer input (text inputs + default sample text, color swatches, fonts, styles, clipart parts, paid add-ons) and conditional links.
@@ -57,6 +74,7 @@ Read:
 - Pixozy Tools export, Campaign print-area sizing & 6-point visual QA: [`references/02-pixozy-tools-campaign-and-visual-qa.md`](./references/02-pixozy-tools-campaign-and-visual-qa.md)
 - Export compatibility report, Size×Color×Length matrix QA & 4-stage bug triage: [`references/03-export-compatibility-and-bug-triage.md`](./references/03-export-compatibility-and-bug-triage.md)
 - Cross-language & minor-language localization (`EN → DE / FR / ES / IT / PT / NL / PL / JA / KO / AR / HE`): [`references/04-multilingual-localization-guide.md`](./references/04-multilingual-localization-guide.md)
+- Single-window Chrome tab lifecycle, `2+2` slot reuse, anti-index-drift guards & auto-cleanup: [`references/05-chrome-tab-lifecycle-and-memory.md`](./references/05-chrome-tab-lifecycle-and-memory.md)
 
 ---
 
@@ -84,7 +102,7 @@ Generate a **Shopify-compatible Product CSV** (`./product-import.csv` in the cur
 
 ### Phase 3: Chrome Control — Import CSV & Post-Import Admin Inspection
 When controlling Chrome to upload into **Shopify / Shoplazza (店匠) / Shopline**:
-1. Never invent credentials; if the store admin requires login, pause and let the merchant sign in.
+1. Reuse the single matching **`STORE_ADMIN_TAB`** for the target store host/handle (never open a 2nd admin tab for the same store, never hijack a different store's tab, and confirm unsaved changes are saved before navigating in-place). Never invent credentials; if the store admin requires login, pause and let the merchant sign in.
 2. Import the validated CSV through the platform's standard Product Import UI.
 3. **Immediately open the imported product in Store Admin** and verify all 4 areas (fix inline if the platform altered anything during import):
    - **Media Gallery Order**: Confirm Position 1 is the finished hero showcase (NOT a blank preview base!) and detail/lifestyle/size images are in the exact intended order. Drag-reorder if needed.
@@ -96,7 +114,7 @@ When controlling Chrome to upload into **Shopify / Shoplazza (店匠) / Shopline
 
 ### Phase 4: Pixozy Tools Export & Campaign (`营销活动`) Configuration
 1. **Design Model Preparation & Tools ZIP Localization (`123456` Encrypted ZIPs Supported Natively!)**:
-   - Export the customization model ZIP via **Pixozy Tools Chrome extension** (default WinZip AES-256 password is **`123456`**) or author/adapt one using `pixozy-pod-model-builder`.
+   - Export the customization model ZIP via **Pixozy Tools Chrome extension** directly from the existing `REF_TAB` (default WinZip AES-256 password is **`123456`**; do **NOT** close `REF_TAB` until export finishes and no `.crdownload` remains!) or author/adapt one using `pixozy-pod-model-builder`.
    - **If the merchant's store operates in a non-English / minor language (`de`, `fr`, `es`, `it`, `pt`, `nl`, `pl`, `ja`, `ko`, `ar`, `he`, etc.)**, translate the exported Tools ZIP's buyer-facing contents safely BEFORE importing into Pixozy Admin using `localize_pixozy_zip.py` (automatically decrypts `123456`, extracts ONLY safe buyer labels/options/sample text while protecting IDs/hidden internal layers/AI tokens, applies translations + optional font replacement, and re-compresses with Pixozy-compatible WinZip AES-256 `123456`):
      ```bash
      python3 ../pixozy-pod-model-builder/scripts/localize_pixozy_zip.py extract ./tools-export.zip --target-locale de --prefill-builtin --out ./translations-de.json
@@ -113,7 +131,7 @@ When controlling Chrome to upload into **Shopify / Shoplazza (店匠) / Shopline
      - Editable text with `previewShow: false`, `opacity: 0`, off-canvas coordinates, or fragile third-party external fonts
      - Missing outer yellow/white border (`imageContourBorder` / `stroke`)
      - Picture-in-picture undersized `imported_previews` print rects
-2. **Import into Pixozy Admin → Artworks (`定制模型`)** and verify both **Preview (`成品预览`)** and **Production (`生产稿`)** tabs, then save once.
+2. **Import into Pixozy Admin → Artworks (`定制模型`)** using the single matching **`PIXOZY_ADMIN_TAB`** (`app.getpixozy.com` matched by `platform`/store; merged with `STORE_ADMIN_TAB` on Shopify embedded iframe — never open a 2nd Pixozy tab!), verify both **Preview (`成品预览`)** and **Production (`生产稿`)** tabs, then save once before navigating in-place.
 3. **Configure Pixozy Campaign (`营销活动`)**:
    - Bind the store product and map EVERY store variant (`Color` / `Size` / `Style`) cleanly.
    - **Carefully verify Print Area (`打印区域尺寸大小与位置`)**:
@@ -123,8 +141,8 @@ When controlling Chrome to upload into **Shopify / Shoplazza (店匠) / Shopline
 
 ---
 
-### Phase 5: Mandatory Side-by-Side Visual QA vs Reference URL (最终放行门禁)
-Open **both** the **original reference product URL** and **your live storefront preview** side-by-side in Chrome and verify all **6 gates** (do NOT mark complete until all 6 pass!):
+### Phase 5: Mandatory Visual QA vs Reference URL & Auto-Cleanup Gate (最终放行与自动清扫门禁)
+Compare the **original reference product URL** and **your live storefront preview** by alternating between the **single `REF_TAB` and single `PREVIEW_TAB`** in the existing Chrome window (prefer reading the admin preview button's `href` into `PREVIEW_TAB`; if `target="_blank"` spawns a popup, register it immediately as `task_owned`; **NEVER open duplicate reference/preview tabs or a new Chrome window**!) and verify all **6 gates** (do NOT mark complete until all 6 pass!):
 
 | # | Gate | What to Verify |
 | :-: | :--- | :--- |
@@ -135,6 +153,12 @@ Open **both** the **original reference product URL** and **your live storefront 
 | 5 | **Live Interactive Sync** | Editing the custom name, changing thread/font/color/style, and switching store variants updates the preview immediately with 0px drift and no covered text. |
 | 6 | **Production Output Purity** | Pixozy Admin `生产稿` tab outputs pure print/embroidery artwork with zero background mockup or preview-only sheen, and matches each size variant's physical dimensions (plus front/back for double-sided items). |
 
+#### Phase 5.5: Mandatory Post-QA Chrome Tab Auto-Cleanup (验收通过即关临时标签)
+- **All 6 Gates PASSED (`预览检查无问题`)**: Call a fresh `list_pages`, verify each target URL/title is `task_owned` (NEVER in `baseline_tabs`) and `total_tabs >= 2`, then **`close_page` BOTH `REF_TAB` AND `PREVIEW_TAB` plus ALL task-owned popups** (leaving `0` temporary product tabs open; put the clickable storefront preview URL in your text summary, and remove `./.pixozy-tab-ledger.json` if created for a batch). For multi-product batches, run this cleanup after **every single completed product** before moving to the next product.
+- **QA FAILED or Task BLOCKED**: Close unneeded temporary/retry tabs, keeping ONLY the single failing `PREVIEW_TAB` (or blocking login/error tab) open for inspection.
+- **Cleanup Receipt (Required in Final Report)**: Always include:
+  `Chrome 标签清理：本次新建/弹出 X 个临时标签，已自动关闭 Y 个（含竞品页与已通过验收的成品预览页），保留 Z 个（零误关原有标签）。`
+
 > **Multi-Variant Matrix & No-Login Error Feedback Collection**: For multi-size/multi-color exports (e.g. Gossby Building Block Name Signs, Flexi Name Keychains, Couple Keychain Sets), run the **Size × Color × Text-Length (`A / EMMA / LUCAS / BENJAMIN`) Matrix QA** and **4-Stage Attribution Triage** in [`references/03-export-compatibility-and-bug-triage.md`](./references/03-export-compatibility-and-bug-triage.md). Whenever a raw export, import, CSV, or live preview defect needs to be reported (even if the merchant has **no GitHub account**), ask for confirmation and run `python3 ../pixozy-pod-model-builder/scripts/collect_pixozy_feedback.py --zip <model.zip> [--csv <import.csv>] --category <cat> --source-platform <site> --target-platform <platform> --summary "<desc>" --submit-pixozy` to submit a **privacy-redacted report to Pixozy's official Feishu relay** (returning a receipt ID) + emit a **WeChat/Feishu support copy card** + local `--stats` log.
 
 ---
@@ -144,8 +168,9 @@ Open **both** the **original reference product URL** and **your live storefront 
 | File | What's Inside |
 | :--- | :--- |
 | [`references/01-universal-store-csv-contract.md`](./references/01-universal-store-csv-contract.md) | Universal Shopify-compatible CSV schema for Shopify, Shoplazza (店匠) & Shopline, copy/image optimization rules, gallery ordering, competitor leak checks |
-| [`references/02-pixozy-tools-campaign-and-visual-qa.md`](./references/02-pixozy-tools-campaign-and-visual-qa.md) | Pixozy Tools Chrome export workflow, Campaign print-area sizing & Mode A/B anti-PiP rules, visual effects ledger, and 6-point side-by-side QA checklist |
+| [`references/02-pixozy-tools-campaign-and-visual-qa.md`](./references/02-pixozy-tools-campaign-and-visual-qa.md) | Pixozy Tools Chrome export workflow, Campaign print-area sizing & Mode A/B anti-PiP rules, visual effects ledger, and 6-point visual QA + post-QA auto-cleanup checklist |
 | [`references/03-export-compatibility-and-bug-triage.md`](./references/03-export-compatibility-and-bug-triage.md) | Export Compatibility Risk Gate, 3×3×4 Size×Color×Length Matrix QA, complex nested/character-slot & couple-set checklists, 4-stage attribution triage, and privacy-redacted Bug Report template |
 | [`references/04-multilingual-localization-guide.md`](./references/04-multilingual-localization-guide.md) | Cross-language & minor-language launch playbook (`EN → DE/FR/ES/IT/PT/NL/PL/JA/KO/AR/HE`), Pixozy 14-language storefront packs, safe-vs-forbidden JSON translation table, bundled font diacritic checks, and metric/price rules |
+| [`references/05-chrome-tab-lifecycle-and-memory.md`](./references/05-chrome-tab-lifecycle-and-memory.md) | Single-window Chrome tab lifecycle, `2 Anchor + 2 Temp` slot reuse, tracking-param-only URL normalization, anti-index-drift & `.crdownload` guards, auto-close `REF_TAB` + `PREVIEW_TAB` on QA pass, and host Codex MCP / Chrome Memory Saver setup |
 | [`scripts/validate_store_csv.py`](./scripts/validate_store_csv.py) | Zero-dependency CSV pre-flight validator (hero image Position 1 guard, blank-base leak detection, gallery sequence, variants/pricing, `--target-locale` translation/metric/comma-decimal checks, competitor leak scan, optional `--check-images`) |
 | `../pixozy-pod-model-builder/` | Companion skill for building, diagnosing, and auto-fixing Pixozy customization model ZIPs |
