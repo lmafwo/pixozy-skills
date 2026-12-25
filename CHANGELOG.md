@@ -2,6 +2,21 @@
 
 All notable changes to `pixozy-skills` will be documented in this file.
 
+## [2.6.1] - 2026-12-25
+
+### Fixed (Real-Engine Deep Code Review Against Pixozy Importer & Admin UI)
+- **Block Missing `individuation_text.inputType` (P0 Admin No-Input-Box Bug)**:
+  - `validate_pixozy_zip.py` now raises `[ERROR]` when an editable `text` layer defines `property.individuation_text` without an integer `inputType` in `1..5` (matching Pixozy Admin `TextLayerForm.ts`, where missing `inputType` returns `null` and renders no text input box at all), and warns if `individuation_text` is omitted completely.
+  - `diagnose_and_fix_pixozy_zip.py --fix` now automatically repairs missing `inputType` (`-> 1`, `inputParse -> 1`), migrates non-standard `maxLen`/`maxLength`/`minLength` to Pixozy's real `inputLimit`/`inputMinLength`, syncs `base_text.defaultText -> base_text.text`, and sets `tools.strokeEnable: true` when `stroke` + `strokeWidth > 0` are authored.
+- **Complete Buyer-Text & 2D Resource Localization (`localize_pixozy_zip.py`, `validate_pixozy_zip.py`)**:
+  - `extract` and `apply` now include `base_text.text` / `base_paragraph.text` (preventing Pixozy's importer from reverting translated `tools.text` back to English), `imageUpload.title`, `imageUpload.uploadRemark`, `individuation_text.remark` / `toggleTitle`, `individuation_image.toggleTitle`, `clipart.placeholder`, `clipartGroup.placeholder`, `calendar.title` / `toggleTitle`, and nested 2D `resource: [[{ category, list }]]` clipart trees.
+  - `validate_pixozy_zip.py --target-locale` now also audits `imageUpload.title` and `calendar.title` for untranslated English labels.
+- **Real-Engine Importer Contract Checks (`validate_pixozy_zip.py`)**:
+  - Added warnings for `maxLen`/`maxLength`/`minLength` without `inputLimit`/`inputMinLength`, `base_text.defaultText` without `base_text.text`, ordinary text `stroke` + `strokeWidth > 0` without `tools.strokeEnable: true`, and non-empty `imageEffectSet.imageEffects` without matching `imageEffectList` metadata.
+- **Examples & Reference Docs Alignment**:
+  - Fixed all 3 official examples (`minimal-acrylic-nightlight-info.json`, `minimal-calendar-polaroid-info.json`, `modular-character-clipart-ai-info.json`) to include valid `base_text.text`/`option: 1` and `individuation_text.inputType: 1`/`inputLimit`/`inputMinLength`.
+  - Updated `references/02-text-acrylic-materials.md`, `references/03-images-ai-masks-borders.md` (promoting standard `aiProcessing` + `{当前上传图片}` + `imageEffectSet` as Pattern A default), `references/02-pixozy-tools-campaign-and-visual-qa.md` (`tools.strokeEnable: true` and `tools.shadowEnabled`), and `references/04-multilingual-localization-guide.md`.
+
 ## [2.6.0] - 2026-12-25
 
 ### Added

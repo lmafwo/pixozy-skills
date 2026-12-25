@@ -273,6 +273,8 @@
           },
           "property": {
             "base_text": {
+              "text": "Mochi",
+              "option": 1,
               "renderToCanvas": true,
               "renderToMirrorCanvas": true,
               "previewShow": true
@@ -280,11 +282,12 @@
             "individuation_text": {
               "option": 1,
               "title": "Pet Name",
-              "defaultValue": "Mochi",
+              "inputType": 1,
+              "inputParse": 1,
               "placeholder": "Enter pet name...",
               "requiredOn": true,
-              "minLength": 1,
-              "maxLength": 18
+              "inputMinLength": 1,
+              "inputLimit": 18
             }
           }
         },

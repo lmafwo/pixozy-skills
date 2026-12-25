@@ -389,6 +389,38 @@ BUILTIN_POD_GLOSSARY: Dict[str, Dict[str, str]] = {
 }
 
 
+def _iter_resource_category_entries(artwork: Dict[str, Any]) -> List[Tuple[str, Dict[str, Any], List[Any]]]:
+    """Flatten flat, nested-children, or 2D-wrapped clipart_categories / resource entries.
+
+    Returns mutable (top_key, cat_dict, items_list) tuples supporting BOTH:
+      - Flat category dict: {"id": 101, "pid": 100, "name": "Cat Pose", "list": [...]}
+      - Shoppaas 2D resource wrapper: [[{"type": "clipart", "category": {"id": 101, "pid": 100, "name": "..."}, "list": [...]}]]
+    """
+    out: List[Tuple[str, Dict[str, Any], List[Any]]] = []
+
+    def _walk(top_key: str, node: Any) -> None:
+        if isinstance(node, list):
+            for item in node:
+                _walk(top_key, item)
+        elif isinstance(node, dict):
+            cat_dict = node.get("category") if isinstance(node.get("category"), dict) else node
+            items = (
+                node.get("list")
+                if isinstance(node.get("list"), list)
+                else (cat_dict.get("list") if isinstance(cat_dict.get("list"), list) else [])
+            )
+            if _is_pos_int(cat_dict.get("id")):
+                out.append((top_key, cat_dict, items))
+            if isinstance(node.get("children"), list):
+                _walk(top_key, node["children"])
+
+    for top_key in ("clipart_categories", "resource"):
+        raw_val = artwork.get(top_key)
+        if raw_val is not None:
+            _walk(top_key, raw_val)
+    return out
+
+
 def _expand_clipart_category_ids(all_cats: Sequence[Dict[str, Any]], root_ids: Set[int]) -> Set[int]:
     """Iteratively expand nested clipart_categories / resource trees to arbitrary depth (cycle-safe)."""
     expanded: Set[int] = set(root_ids)
@@ -559,7 +591,9 @@ def extract_translatable_strings_from_doc(
                     )
                 )
                 if is_static_canvas_text:
+                    bt_key = "base_" + ltype
                     ind_key = "individuation_" + ltype
+                    rec(_as_dict(prop.get(bt_key)).get("text"), "canvas_static_text", f"T{t_idx}:Layer[{lid}].{bt_key}.text")
                     rec(_as_dict(prop.get(ind_key)).get("defaultValue"), "canvas_static_text", f"T{t_idx}:Layer[{lid}].{ind_key}.defaultValue")
                     rec(tools.get("text"), "canvas_static_text", f"T{t_idx}:Layer[{lid}].tools.text")
                     rec(_as_dict(_as_dict(_as_dict(prop.get("pixozy")).get("config")).get("text")).get("defaultValue"), "canvas_static_text", f"T{t_idx}:Layer[{lid}].property.pixozy.config.text.defaultValue")
@@ -597,12 +631,17 @@ def extract_translatable_strings_from_doc(
                         rec(sl.get("helpText"), "buyer_hint", f"schema.layer[{lid}].helpText")
 
                 if ltype in ("text", "paragraph") and is_editable_text:
+                    bt_key = "base_text" if ltype == "text" else "base_paragraph"
                     ind_key = "individuation_text" if ltype == "text" else "individuation_paragraph"
+                    bt = _as_dict(prop.get(bt_key))
                     ind = _as_dict(prop.get(ind_key))
                     if not is_shared:
                         rec(ind.get("title"), "buyer_label", f"T{t_idx}:Layer[{lid}].{ind_key}.title")
+                        rec(ind.get("toggleTitle"), "buyer_label", f"T{t_idx}:Layer[{lid}].{ind_key}.toggleTitle")
                         rec(ind.get("placeholder"), "buyer_hint", f"T{t_idx}:Layer[{lid}].{ind_key}.placeholder")
                         rec(ind.get("helpText"), "buyer_hint", f"T{t_idx}:Layer[{lid}].{ind_key}.helpText")
+                        rec(ind.get("remark"), "buyer_hint", f"T{t_idx}:Layer[{lid}].{ind_key}.remark")
+                    rec(bt.get("text"), "sample_text", f"T{t_idx}:Layer[{lid}].{bt_key}.text")
                     rec(tools.get("text"), "sample_text", f"T{t_idx}:Layer[{lid}].tools.text")
                     rec(ind.get("defaultValue"), "sample_text", f"T{t_idx}:Layer[{lid}].{ind_key}.defaultValue")
                     rec(_as_dict(_as_dict(_as_dict(prop.get("pixozy")).get("config")).get("text")).get("defaultValue"), "sample_text", f"T{t_idx}:Layer[{lid}].property.pixozy.config.text.defaultValue")
@@ -627,9 +666,11 @@ def extract_translatable_strings_from_doc(
                 elif ltype == "image" and img_opt in (1, 2, 3):
                     inv = _as_dict(prop.get("individuation_image"))
                     rec(inv.get("title"), "buyer_label", f"T{t_idx}:Layer[{lid}].individuation_image.title")
+                    rec(inv.get("toggleTitle"), "buyer_label", f"T{t_idx}:Layer[{lid}].individuation_image.toggleTitle")
                     if img_opt == 1:
                         cl = _as_dict(prop.get("clipart"))
                         rec(cl.get("title"), "buyer_label", f"T{t_idx}:Layer[{lid}].clipart.title")
+                        rec(cl.get("placeholder"), "buyer_hint", f"T{t_idx}:Layer[{lid}].clipart.placeholder")
                         cat = _as_dict(cl.get("category"))
                         if _is_pos_int(cat.get("valueCategoryId")):
                             visible_clipart_cat_ids.add(cat["valueCategoryId"])
@@ -639,24 +680,28 @@ def extract_translatable_strings_from_doc(
                     elif img_opt == 2:
                         cg = _as_dict(prop.get("clipartGroup"))
                         rec(cg.get("title"), "buyer_label", f"T{t_idx}:Layer[{lid}].clipartGroup.title")
+                        rec(cg.get("placeholder"), "buyer_hint", f"T{t_idx}:Layer[{lid}].clipartGroup.placeholder")
                         root_cid = _as_dict(cg.get("group")).get("valueCategoryId")
                         if _is_pos_int(root_cid):
                             visible_clipart_cat_ids.add(root_cid)
+                    elif img_opt == 3:
+                        iu = _as_dict(prop.get("imageUpload"))
+                        rec(iu.get("title"), "buyer_label", f"T{t_idx}:Layer[{lid}].imageUpload.title")
+                        rec(iu.get("uploadRemark"), "buyer_hint", f"T{t_idx}:Layer[{lid}].imageUpload.uploadRemark")
+                elif ltype == "calendar":
+                    cal = _as_dict(prop.get("calendar"))
+                    rec(cal.get("title"), "buyer_label", f"T{t_idx}:Layer[{lid}].calendar.title")
+                    rec(cal.get("toggleTitle"), "buyer_label", f"T{t_idx}:Layer[{lid}].calendar.toggleTitle")
 
-        # Also extract visible clipart_categories / resource category & choice names
-        all_cats = []
-        for top_key in ("clipart_categories", "resource"):
-            raw_list = artwork.get(top_key)
-            if isinstance(raw_list, list):
-                all_cats.extend((top_key, c) for c in raw_list if isinstance(c, dict))
-        # Expand root clipartGroup IDs across arbitrary nesting depth (cycle-safe)
-        expanded_cat_ids = _expand_clipart_category_ids([c for _tk, c in all_cats], visible_clipart_cat_ids)
-        for tk, c in all_cats:
+        # Also extract visible clipart_categories / resource category & choice names (supports flat + 2D wrappers)
+        cat_entries = _iter_resource_category_entries(artwork)
+        expanded_cat_ids = _expand_clipart_category_ids([c for _tk, c, _items in cat_entries], visible_clipart_cat_ids)
+        for tk, c, items in cat_entries:
             cid = c.get("id")
             if not _is_pos_int(cid) or cid not in expanded_cat_ids:
                 continue
             rec(c.get("name"), "clipart_category", f"{tk}[{cid}].name")
-            for item in (c.get("list") if isinstance(c.get("list"), list) else []):
+            for item in items:
                 if isinstance(item, dict):
                     rec(item.get("name"), "clipart_choice", f"{tk}[{cid}].list[{item.get('id')}].name")
 
@@ -816,6 +861,9 @@ def apply_translations_to_doc(
                     )
                 )
                 if is_static_canvas_text:
+                    bt_obj = prop.get("base_" + ltype)
+                    if isinstance(bt_obj, dict):
+                        _translate_field(bt_obj, "text", mapping, stats)
                     _translate_field(_as_dict(prop.get("individuation_" + ltype)), "defaultValue", mapping, stats)
                     if isinstance(tools, dict):
                         _translate_field(tools, "text", mapping, stats)
@@ -858,13 +906,19 @@ def apply_translations_to_doc(
                         _translate_field(sl, "helpText", mapping, stats)
 
                 if ltype in ("text", "paragraph") and is_editable_text:
+                    bt_key = "base_text" if ltype == "text" else "base_paragraph"
                     ind_key = "individuation_text" if ltype == "text" else "individuation_paragraph"
+                    bt_obj = prop.get(bt_key)
+                    if isinstance(bt_obj, dict):
+                        _translate_field(bt_obj, "text", mapping, stats)
                     ind = prop.get(ind_key)
                     if isinstance(ind, dict):
                         if not is_shared:
                             _translate_field(ind, "title", mapping, stats)
+                            _translate_field(ind, "toggleTitle", mapping, stats)
                             _translate_field(ind, "placeholder", mapping, stats)
                             _translate_field(ind, "helpText", mapping, stats)
+                            _translate_field(ind, "remark", mapping, stats)
                         _translate_field(ind, "defaultValue", mapping, stats)
                     if isinstance(tools, dict):
                         _translate_field(tools, "text", mapping, stats)
@@ -903,10 +957,12 @@ def apply_translations_to_doc(
                     inv = prop.get("individuation_image")
                     if isinstance(inv, dict):
                         _translate_field(inv, "title", mapping, stats)
+                        _translate_field(inv, "toggleTitle", mapping, stats)
                     if img_opt == 1:
                         cl = prop.get("clipart")
                         if isinstance(cl, dict):
                             _translate_field(cl, "title", mapping, stats)
+                            _translate_field(cl, "placeholder", mapping, stats)
                             cat = _as_dict(cl.get("category"))
                             if _is_pos_int(cat.get("valueCategoryId")):
                                 visible_clipart_cat_ids.add(cat["valueCategoryId"])
@@ -917,23 +973,30 @@ def apply_translations_to_doc(
                         cg = prop.get("clipartGroup")
                         if isinstance(cg, dict):
                             _translate_field(cg, "title", mapping, stats)
+                            _translate_field(cg, "placeholder", mapping, stats)
                             root_cid = _as_dict(cg.get("group")).get("valueCategoryId")
                             if _is_pos_int(root_cid):
                                 visible_clipart_cat_ids.add(root_cid)
+                    elif img_opt == 3:
+                        iu = prop.get("imageUpload")
+                        if isinstance(iu, dict):
+                            _translate_field(iu, "title", mapping, stats)
+                            _translate_field(iu, "uploadRemark", mapping, stats)
+                elif ltype == "calendar":
+                    cal = prop.get("calendar")
+                    if isinstance(cal, dict):
+                        _translate_field(cal, "title", mapping, stats)
+                        _translate_field(cal, "toggleTitle", mapping, stats)
 
-        # Translate visible clipart_categories / resource entries
-        all_cats = []
-        for top_key in ("clipart_categories", "resource"):
-            raw_list = artwork.get(top_key)
-            if isinstance(raw_list, list):
-                all_cats.extend(c for c in raw_list if isinstance(c, dict))
-        expanded_cat_ids = _expand_clipart_category_ids(all_cats, visible_clipart_cat_ids)
-        for c in all_cats:
+        # Translate visible clipart_categories / resource entries (supports flat + 2D wrappers)
+        cat_entries = _iter_resource_category_entries(artwork)
+        expanded_cat_ids = _expand_clipart_category_ids([c for _tk, c, _items in cat_entries], visible_clipart_cat_ids)
+        for _tk, c, items in cat_entries:
             cid = c.get("id")
             if not _is_pos_int(cid) or cid not in expanded_cat_ids:
                 continue
             _translate_field(c, "name", mapping, stats, kind="clipart_category")
-            for item in (c.get("list") if isinstance(c.get("list"), list) else []):
+            for item in items:
                 if isinstance(item, dict):
                     _translate_field(item, "name", mapping, stats, kind="clipart_choice")
 

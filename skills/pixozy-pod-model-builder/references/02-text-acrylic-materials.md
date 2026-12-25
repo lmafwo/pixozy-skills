@@ -35,24 +35,45 @@ When `tools.textAlign === "center"`, Pixozy uses `tools.left` directly as the SV
     "fontFamily": "Noto Sans",
     "fontUrl": "/uploads/pixozy/fonts/noto-sans.ttf",
     "fill": "#ffffff",
+    "strokeEnable": true,
+    "stroke": "#261106",
+    "strokeWidth": 2,
+    "shadowEnabled": true,
+    "shadowColor": "#1b0b04",
+    "shadowX": 0,
+    "shadowY": 3,
+    "shadowBlur": 4,
     "textAlign": "center",
     "letterSpacing": 3
   },
   "property": {
     "base_text": {
-      "title": "Couple Names & Year",
-      "defaultText": "EMMA & LUCAS · 2026",
-      "placeholder": "EMMA & LUCAS · 2026",
-      "requiredOn": false,
-      "maxLen": 36,
-      "fontRequired": false,
+      "text": "EMMA & LUCAS · 2026",
+      "option": 1,
+      "scaleOn": true,
+      "fixedWidth": 640,
       "renderToCanvas": true,
       "renderToMirrorCanvas": true,
       "previewShow": true
+    },
+    "individuation_text": {
+      "option": 1,
+      "title": "Couple Names & Year",
+      "inputType": 1,
+      "inputParse": 1,
+      "inputLimit": 36,
+      "placeholder": "EMMA & LUCAS · 2026",
+      "requiredOn": false
     }
   }
 }
 ```
+
+> **Critical Real-Engine Text Contract Rules (Avoid Silent Drops!)**:
+> - **ALWAYS set `individuation_text.inputType`** as an integer (`1`=text, `2`=number, `3`=date, `4`=english, `5`=time) whenever `individuation_text` is present with `option: 1`! Omitting `inputType` causes Pixozy Admin's `TextLayerForm` to return `null` — **no text input box appears in the preview form**!
+> - **ALWAYS use `individuation_text.inputLimit` & `inputMinLength`** (NEVER `maxLen` / `maxLength` / `minLength`, which Pixozy's importer silently drops).
+> - **ALWAYS set `base_text.text` + `base_text.option: 1`** (NEVER `defaultText`). Add `scaleOn: true` + `fixedWidth` to auto-shrink long buyer names cleanly within a plaque or flourish zone.
+> - **Outer Stroke & Shadow**: Ordinary text layers MUST set **`tools.strokeEnable: true`** alongside `tools.stroke` + `tools.strokeWidth > 0`, otherwise Pixozy's importer silently discards the stroke! Drop shadows use `tools.shadowEnabled: true`, `shadowColor`, `shadowX`, `shadowY`, `shadowBlur`.
 
 ### Additional Text Capabilities
 - **Gradient Fill (`tools.fillGradient`)**: Static continuous linear gradient on ordinary single-line text (cannot combine with `curveEnable`/`ellipseArc`, `effects`, `backgroundEnabled`, or buyer color control):

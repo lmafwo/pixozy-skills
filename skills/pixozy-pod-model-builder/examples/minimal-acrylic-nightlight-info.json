@@ -59,10 +59,8 @@
           },
           "property": {
             "base_text": {
-              "title": "Custom Name",
-              "defaultText": "MOM",
-              "requiredOn": true,
-              "maxLen": 18,
+              "text": "MOM",
+              "option": 1,
               "backgroundEnabled": true,
               "backgroundUrl": "/uploads/pixozy/nightlight/floral-pattern.png",
               "acrylicPreset": {
@@ -79,6 +77,15 @@
               "renderToCanvas": true,
               "renderToMirrorCanvas": true,
               "previewShow": true
+            },
+            "individuation_text": {
+              "option": 1,
+              "title": "Custom Name",
+              "inputType": 1,
+              "inputParse": 1,
+              "inputLimit": 18,
+              "placeholder": "e.g. MOM",
+              "requiredOn": true
             }
           }
         },

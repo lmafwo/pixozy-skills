@@ -17,7 +17,7 @@ Before importing or approving a design exported via **Pixozy Tools** (or generat
 | Reference Effect | Where It Lives in Pixozy | Common Miss to Check |
 | :--- | :--- | :--- |
 | **Outer yellow / white die-cut rim or sticker border** | `tools.imageContourBorder` (`algorithm: "teeinblue-alpha-v1"`, `size`, `color: "#ffd84d"`, `line: false`) OR dedicated border/frame PNG layer | Export dropped contour border or put border layer *behind* opaque background! |
-| **Text outer stroke / block outline / 3D shadow** | `tools.stroke`, `tools.strokeWidth`, `tools.shadow`, or `tools.effects` | Stroke color/width omitted or `strokeWidth: 0` |
+| **Text outer stroke / block outline / 3D shadow** | `tools.strokeEnable: true` + `tools.stroke` + `tools.strokeWidth`, `tools.shadowEnabled` (`shadowColor`/`shadowX`/`shadowY`/`shadowBlur`), or `tools.effects` | `strokeEnable: true` omitted (importer silently drops stroke!), or `strokeWidth: 0` |
 | **Embroidery stitch texture** | `tools.effects` (`embroidery` craft) + `tools.embroideryThreads` (14 swatches) | Left as flat plain text without embroidery texture/thread swatches |
 | **Acrylic / LED edge glow** | `base_text.acrylicPreset` (`warmLed`, `coolLed`, `mountedWarmLed`, `noLight`) | Missing `backgroundEnabled: true` or wrong preset |
 | **Shaped photo crop (heart / arch / polaroid)** | `customShape.uploadShapeUrl` or `tools.imageMask` | Mask missing from ZIP or white/transparent inverted |

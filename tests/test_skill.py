@@ -586,8 +586,8 @@ class TestPixozySkillScripts(unittest.TestCase):
                                     "fontUrl": "https://cdn.thirdparty.example/font.ttf",
                                 },
                                 "property": {
-                                    "base_text": {"renderToCanvas": not prod_mismatch, "previewShow": True},
-                                    "individuation_text": {"title": "Name", "option": 1, "requiredOn": True, "defaultValue": "ERIC & TINA"},
+                                    "base_text": {"text": "ERIC & TINA", "option": 1, "renderToCanvas": not prod_mismatch, "previewShow": True},
+                                    "individuation_text": {"title": "Name", "option": 1, "inputType": 1, "inputParse": 1, "requiredOn": True, "defaultValue": "ERIC & TINA"},
                                 },
                             },
                             {
@@ -756,7 +756,7 @@ class TestPixozySkillScripts(unittest.TestCase):
         sys.path.insert(0, str(launch_scripts))
         from validate_store_csv import read_skill_version as launch_ver, validate_store_csv
 
-        self.assertEqual(launch_ver(), "2.6.0")
+        self.assertEqual(launch_ver(), "2.6.1")
 
         with tempfile.TemporaryDirectory() as tmp:
             t = Path(tmp)
@@ -980,8 +980,8 @@ class TestPixozySkillScripts(unittest.TestCase):
                                     "strokeWidth": 0,
                                 },
                                 "property": {
-                                    "base_text": {"renderToCanvas": True, "previewShow": True},
-                                    "individuation_text": {"title": "Front Name", "option": 1},
+                                    "base_text": {"text": "LUKAS", "option": 1, "renderToCanvas": True, "previewShow": True},
+                                    "individuation_text": {"title": "Front Name", "option": 1, "inputType": 1},
                                 },
                             },
                             {
@@ -1001,8 +1001,8 @@ class TestPixozySkillScripts(unittest.TestCase):
                                     "fill": "#f2f0f2",
                                 },
                                 "property": {
-                                    "base_text": {"renderToCanvas": True, "previewShow": True},
-                                    "individuation_text": {"title": "Front Name", "option": 1},
+                                    "base_text": {"text": "LUKAS", "option": 1, "renderToCanvas": True, "previewShow": True},
+                                    "individuation_text": {"title": "Front Name", "option": 1, "inputType": 1},
                                 },
                             },
                             # Bug 1: Duplicate visible unconditional Front Name buyer inputs
@@ -1015,8 +1015,8 @@ class TestPixozySkillScripts(unittest.TestCase):
                                 "type": "text",
                                 "tools": {"type": "text", "left": 200, "top": 100, "width": 400, "height": 80, "text": "LUCAS"},
                                 "property": {
-                                    "base_text": {"renderToCanvas": True, "previewShow": True},
-                                    "individuation_text": {"title": "Front Name", "option": 1},
+                                    "base_text": {"text": "LUKAS", "option": 1, "renderToCanvas": True, "previewShow": True},
+                                    "individuation_text": {"title": "Front Name", "option": 1, "inputType": 1},
                                 },
                             },
                             {
@@ -1028,8 +1028,8 @@ class TestPixozySkillScripts(unittest.TestCase):
                                 "type": "text",
                                 "tools": {"type": "text", "left": 200, "top": 750, "width": 400, "height": 80, "text": "LUCAS"},
                                 "property": {
-                                    "base_text": {"renderToCanvas": True, "previewShow": True},
-                                    "individuation_text": {"title": "Front Name", "option": 1},
+                                    "base_text": {"text": "LUKAS", "option": 1, "renderToCanvas": True, "previewShow": True},
+                                    "individuation_text": {"title": "Front Name", "option": 1, "inputType": 1},
                                 },
                             },
                         ],
@@ -1184,8 +1184,8 @@ class TestPixozySkillScripts(unittest.TestCase):
                                 "type": "text",
                                 "tools": {"type": "text", "left": 200, "top": 400, "width": 600, "height": 140, "text": "EMMA"},
                                 "property": {
-                                    "base_text": {"renderToCanvas": True, "previewShow": True},
-                                    "individuation_text": {"title": "Name", "option": 1},
+                                    "base_text": {"text": "EMMA", "option": 1, "renderToCanvas": True, "previewShow": True},
+                                    "individuation_text": {"title": "Name", "option": 1, "inputType": 1},
                                 },
                             },
                             {
@@ -1197,8 +1197,8 @@ class TestPixozySkillScripts(unittest.TestCase):
                                 "type": "text",
                                 "tools": {"type": "text", "left": 200, "top": 400, "width": 600, "height": 140, "text": "BENJAMIN"},
                                 "property": {
-                                    "base_text": {"renderToCanvas": True, "previewShow": True},
-                                    "individuation_text": {"title": "Name", "option": 1},
+                                    "base_text": {"text": "BENJAMIN", "option": 1, "renderToCanvas": True, "previewShow": True},
+                                    "individuation_text": {"title": "Name", "option": 1, "inputType": 1},
                                 },
                             },
                             # Two overlapping text layers separated by negate=False vs negate=True -> NOT ghosting!
@@ -1491,12 +1491,12 @@ class TestPixozySkillScripts(unittest.TestCase):
                         {
                             "id": 1, "index_layer": 2, "visible": True, "title": "Front Name", "type": "text",
                             "tools": {"type": "text", "left": 200, "top": 400, "width": 500, "height": 120, "text": "LUCAS"},
-                            "property": {"base_text": {"renderToCanvas": True, "previewShow": True}, "individuation_text": {"option": 1}},
+                            "property": {"base_text": {"text": "LUCAS", "option": 1, "renderToCanvas": True, "previewShow": True}, "individuation_text": {"option": 1, "inputType": 1}},
                         },
                         {
                             "id": 2, "index_layer": 1, "visible": False, "title": "Front Name", "type": "text",
                             "tools": {"type": "text", "left": 200, "top": 400, "width": 500, "height": 120, "text": "LUCAS"},
-                            "property": {"base_text": {"renderToCanvas": True, "previewShow": True}, "individuation_text": {"option": 1}},
+                            "property": {"base_text": {"text": "LUCAS", "option": 1, "renderToCanvas": True, "previewShow": True}, "individuation_text": {"option": 1, "inputType": 1}},
                         },
                     ],
                 }],
@@ -1711,8 +1711,14 @@ class TestPixozySkillScripts(unittest.TestCase):
                 if l["id"] == 401:
                     l["title"] = "Wunschname"
                     l["tools"]["text"] = "LUKAS & MÜLLER"
+                    l["property"]["base_text"]["text"] = "LUKAS & MÜLLER"
+                    l["property"]["individuation_text"]["title"] = "Wunschname"
+                if l["id"] == 301:
+                    l["title"] = "Foto hochladen"
+                    l["property"]["imageUpload"]["title"] = "Foto hochladen"
                 if l["id"] == 201:
                     l["title"] = "Sockel-Option"
+                    l["property"]["base_option"]["text"] = "Sockel-Option"
                     l["property"]["base_option"]["category"]["apidata"][0]["name"] = "Ohne Sockel"
                     l["property"]["base_option"]["category"]["apidata"][1]["name"] = "Holzsockel (+LED)"
             (stage / "uploads/custom/export/info.txt").write_text(json.dumps(data), encoding="utf-8")
@@ -1785,8 +1791,8 @@ class TestPixozySkillScripts(unittest.TestCase):
                                 "id": 101, "index_layer": 2, "visible": True, "title": "Wunschname", "type": "text",
                                 "tools": {"type": "text", "left": 200, "top": 400, "width": 500, "height": 100, "text": "LUKAS"},
                                 "property": {
-                                    "base_text": {"renderToCanvas": True, "previewShow": True},
-                                    "individuation_text": {"title": "Front Name", "option": 1},
+                                    "base_text": {"text": "LUKAS", "option": 1, "renderToCanvas": True, "previewShow": True},
+                                    "individuation_text": {"title": "Front Name", "option": 1, "inputType": 1},
                                 },
                             },
                             {
@@ -2164,7 +2170,7 @@ class TestPixozySkillScripts(unittest.TestCase):
         launch_dir = repo_root / "skills/pixozy-storefront-launch-qa"
 
         # 1. Version parity across VERSION files, SKILL.md frontmatter/headings, README & CHANGELOG
-        expected = "2.6.0"
+        expected = "2.6.1"
         self.assertEqual((builder_dir / "VERSION").read_text(encoding="utf-8").strip(), expected)
         self.assertEqual((launch_dir / "VERSION").read_text(encoding="utf-8").strip(), expected)
         builder_skill = (builder_dir / "SKILL.md").read_text(encoding="utf-8")
@@ -2398,6 +2404,287 @@ class TestPixozySkillScripts(unittest.TestCase):
             phase4.index("localize_pixozy_zip.py"),
             "Phase 4 must run diagnose_and_fix_pixozy_zip.py before localize_pixozy_zip.py",
         )
+
+    def test_v261_real_engine_text_inputtype_limits_stroke_effectlist_and_autofix(self):
+        """Regression for v2.6.1 P0/P1/P2: missing inputType blocks Admin input box, maxLen/minLength/defaultText/strokeEnable/imageEffectList caught & auto-fixed."""
+        from diagnose_and_fix_pixozy_zip import fix_pixozy_zip
+
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            broken_doc = {
+                "name": "Text & AI Contract Test",
+                "width": 1600,
+                "high": 1600,
+                "templates": [
+                    {
+                        "id": 1,
+                        "tid": 1,
+                        "name": "Default",
+                        "layers": [
+                            {
+                                "id": 401,
+                                "layer_id": 401,
+                                "index_layer": 2,
+                                "index_preview": 1,
+                                "visible": 1,
+                                "title": "Enter Name",
+                                "type": "text",
+                                "tools": {
+                                    "type": "text",
+                                    "left": 800,
+                                    "top": 1200,
+                                    "width": 600,
+                                    "height": 100,
+                                    "text": "Noah & Ashley",
+                                    "fill": "#f6dfba",
+                                    "stroke": "#261106",
+                                    "strokeWidth": 2,
+                                },
+                                "property": {
+                                    "base_text": {
+                                        "defaultText": "Noah & Ashley",
+                                        "maxLen": 35,
+                                        "renderToCanvas": True,
+                                        "previewShow": True,
+                                    },
+                                    "individuation_text": {
+                                        "option": 1,
+                                        "title": "Enter Name",
+                                        "minLength": 2,
+                                        "maxLength": 35,
+                                    },
+                                },
+                            },
+                            {
+                                "id": 301,
+                                "layer_id": 301,
+                                "index_layer": 1,
+                                "index_preview": 2,
+                                "visible": 1,
+                                "title": "Upload Photo",
+                                "type": "image",
+                                "tools": {"type": "image", "left": 200, "top": 200, "width": 800, "height": 800},
+                                "property": {
+                                    "individuation_image": {"option": 3, "renderToCanvas": True, "previewShow": True},
+                                    "imageUpload": {
+                                        "type": 3,
+                                        "title": "Upload Photo",
+                                        "aiProcessing": {
+                                            "enabled": True,
+                                            "prompt": "Stylize {当前上传图片} on pure white background",
+                                        },
+                                        "imageEffectSet": {
+                                            "imageEffects": ["background.remove_background"],
+                                        },
+                                    },
+                                },
+                            },
+                        ],
+                    }
+                ],
+            }
+            bad_zip = t / "broken.zip"
+            with zipfile.ZipFile(bad_zip, "w") as zf:
+                zf.writestr("uploads/custom/export/info.txt", json.dumps(broken_doc))
+
+            errs, warns, _ = validate_zip(bad_zip)
+            self.assertTrue(any("individuation_text.inputType" in e for e in errs), errs)
+            self.assertTrue(any("inputLimit" in w for w in warns), warns)
+            self.assertTrue(any("inputMinLength" in w for w in warns), warns)
+            self.assertTrue(any("base_text.text" in w for w in warns), warns)
+            self.assertTrue(any("strokeEnable=true" in w for w in warns), warns)
+            self.assertTrue(any("imageEffectList" in w for w in warns), warns)
+
+            # Non-integer inputType="1" must also be rejected (JS switch uses strict ===)
+            broken_doc["templates"][0]["layers"][0]["property"]["individuation_text"]["inputType"] = "1"
+            str_zip = t / "str_input_type.zip"
+            with zipfile.ZipFile(str_zip, "w") as zf:
+                zf.writestr("uploads/custom/export/info.txt", json.dumps(broken_doc))
+            str_errs, _, _ = validate_zip(str_zip)
+            self.assertTrue(any("individuation_text.inputType" in e for e in str_errs), str_errs)
+
+            # Auto-fix repairs text contract fields cleanly
+            fixed_zip = t / "fixed.zip"
+            fixes, _ = fix_pixozy_zip(bad_zip, fixed_zip)
+            self.assertTrue(any("inputType -> 1" in f and "strokeEnable -> true" in f for f in fixes), fixes)
+            fe, fw, _ = validate_zip(fixed_zip)
+            self.assertEqual(fe, [], fe)
+            self.assertFalse(any("inputLimit" in w or "inputMinLength" in w or "strokeEnable" in w or "base_text.text" in w for w in fw), fw)
+            # Only imageEffectList warning remains (metadata needs explicit merchant/agent effect entry)
+            self.assertTrue(any("imageEffectList" in w for w in fw), fw)
+
+            with zipfile.ZipFile(fixed_zip, "r") as zf:
+                fixed_doc = json.loads(zf.read("uploads/custom/export/info.txt").decode("utf-8"))
+            l401 = fixed_doc["templates"][0]["layers"][0]
+            self.assertEqual(l401["property"]["individuation_text"]["inputType"], 1)
+            self.assertEqual(l401["property"]["individuation_text"]["inputLimit"], 35)
+            self.assertEqual(l401["property"]["individuation_text"]["inputMinLength"], 2)
+            self.assertEqual(l401["property"]["base_text"]["text"], "Noah & Ashley")
+            self.assertTrue(l401["tools"]["strokeEnable"])
+
+    def test_v261_localize_base_text_imageupload_calendar_and_2d_resource(self):
+        """Regression for v2.6.1 P1: localize_pixozy_zip covers base_text.text, imageUpload.title/uploadRemark, toggleTitle, calendar.title, and 2D resource: [[...]]."""
+        from localize_pixozy_zip import apply_translations_to_doc, extract_translatable_strings_from_doc
+
+        doc = {
+            "name": "Carved Wood Plaque",
+            "width": 1600,
+            "high": 1600,
+            "resource": [
+                [
+                    {
+                        "type": "clipart",
+                        "category": {"id": 100, "pid": 0, "name": "Pet Base Pose"},
+                        "list": [],
+                    },
+                    {
+                        "type": "clipart",
+                        "category": {"id": 101, "pid": 100, "name": "Cat Pose"},
+                        "list": [{"id": 1011, "name": "Orange Tabby"}],
+                    },
+                ]
+            ],
+            "templates": [
+                {
+                    "id": 1,
+                    "tid": 1,
+                    "name": "Default",
+                    "layers": [
+                        {
+                            "id": 401,
+                            "layer_id": 401,
+                            "index_layer": 4,
+                            "visible": 1,
+                            "title": "Enter Name",
+                            "type": "text",
+                            "tools": {"type": "text", "left": 800, "top": 1300, "width": 600, "height": 100, "text": "Noah & Ashley"},
+                            "property": {
+                                "base_text": {"text": "Noah & Ashley", "option": 1, "renderToCanvas": True, "previewShow": True},
+                                "individuation_text": {
+                                    "option": 1,
+                                    "inputType": 1,
+                                    "title": "Enter Name",
+                                    "placeholder": "e.g. Noah & Ashley",
+                                    "remark": "Max 35 characters",
+                                },
+                            },
+                        },
+                        {
+                            "id": 301,
+                            "layer_id": 301,
+                            "index_layer": 3,
+                            "visible": 1,
+                            "title": "Upload Photo",
+                            "type": "image",
+                            "tools": {"type": "image", "left": 200, "top": 200, "width": 800, "height": 800},
+                            "property": {
+                                "individuation_image": {"option": 3, "title": "Upload Photo", "layerToggle": True, "toggleTitle": "Include Portrait"},
+                                "imageUpload": {
+                                    "type": 3,
+                                    "title": "Upload Your Photo",
+                                    "uploadRemark": "Use a bright front-facing photo.",
+                                    "aiProcessing": {
+                                        "enabled": True,
+                                        "prompt": "Transform {当前上传图片} into carved wood",
+                                    },
+                                },
+                            },
+                        },
+                        {
+                            "id": 302,
+                            "layer_id": 302,
+                            "index_layer": 2,
+                            "visible": 1,
+                            "title": "Choose Pet Pose",
+                            "type": "image",
+                            "tools": {"type": "image", "left": 200, "top": 200, "width": 800, "height": 800},
+                            "property": {
+                                "individuation_image": {"option": 2},
+                                "clipartGroup": {"title": "Choose Pet Pose", "group": {"valueCategoryId": 100, "valueDefaultGroup": 101, "valueDefault": 1011}},
+                            },
+                        },
+                        {
+                            "id": 501,
+                            "layer_id": 501,
+                            "index_layer": 1,
+                            "visible": 1,
+                            "title": "Anniversary Date",
+                            "type": "calendar",
+                            "tools": {"type": "calendar", "left": 100, "top": 100, "width": 200, "height": 200},
+                            "property": {"calendar": {"title": "Select Anniversary Date", "selectedDate": "2026-02-14"}},
+                        },
+                    ],
+                }
+            ],
+        }
+
+        extracted = extract_translatable_strings_from_doc(doc, "de")
+        by_src = {e["source"]: e for e in extracted["entries"]}
+        for expected_src in (
+            "Noah & Ashley",
+            "Max 35 characters",
+            "Upload Your Photo",
+            "Use a bright front-facing photo.",
+            "Include Portrait",
+            "Select Anniversary Date",
+            "Pet Base Pose",
+            "Cat Pose",
+            "Orange Tabby",
+        ):
+            self.assertIn(expected_src, by_src, f"Missing extracted string: {expected_src}")
+        self.assertIn("T0:Layer[401].base_text.text", by_src["Noah & Ashley"]["locations"])
+        self.assertIn("T0:Layer[301].imageUpload.title", by_src["Upload Your Photo"]["locations"])
+        # AI prompt with {当前上传图片} must NEVER be extracted
+        self.assertNotIn("Transform {当前上传图片} into carved wood", by_src)
+
+        mapping = {
+            "Carved Wood Plaque": "Geschnitzte Holzplakette",
+            "Enter Name": "Namen eingeben",
+            "e.g. Noah & Ashley": "z. B. Lukas & Lena",
+            "Noah & Ashley": "Lukas & Lena",
+            "Max 35 characters": "Maximal 35 Zeichen",
+            "Upload Photo": "Foto hochladen",
+            "Include Portrait": "Porträt hinzufügen",
+            "Upload Your Photo": "Paarfoto hochladen",
+            "Use a bright front-facing photo.": "Bitte ein helles Frontalfoto verwenden.",
+            "Choose Pet Pose": "Haustier-Pose wählen",
+            "Pet Base Pose": "Haustier-Basispose",
+            "Cat Pose": "Katzen-Pose",
+            "Orange Tabby": "Oranger Tiger",
+            "Anniversary Date": "Jahrestag",
+            "Select Anniversary Date": "Jahrestag auswählen",
+        }
+        localized, _ = apply_translations_to_doc(doc, mapping)
+        layers = {l["id"]: l for l in localized["templates"][0]["layers"]}
+        self.assertEqual(layers[401]["property"]["base_text"]["text"], "Lukas & Lena")
+        self.assertEqual(layers[401]["tools"]["text"], "Lukas & Lena")
+        self.assertEqual(layers[401]["property"]["individuation_text"]["remark"], "Maximal 35 Zeichen")
+        self.assertEqual(layers[301]["property"]["imageUpload"]["title"], "Paarfoto hochladen")
+        self.assertEqual(layers[301]["property"]["imageUpload"]["uploadRemark"], "Bitte ein helles Frontalfoto verwenden.")
+        self.assertEqual(layers[301]["property"]["individuation_image"]["toggleTitle"], "Porträt hinzufügen")
+        self.assertEqual(
+            layers[301]["property"]["imageUpload"]["aiProcessing"]["prompt"],
+            "Transform {当前上传图片} into carved wood",
+        )
+        self.assertEqual(layers[501]["property"]["calendar"]["title"], "Jahrestag auswählen")
+        self.assertEqual(localized["resource"][0][0]["category"]["name"], "Haustier-Basispose")
+        self.assertEqual(localized["resource"][0][1]["category"]["name"], "Katzen-Pose")
+        self.assertEqual(localized["resource"][0][1]["list"][0]["name"], "Oranger Tiger")
+
+        # Validate that untranslated imageUpload.title is caught by --target-locale de
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            untrans_zip = t / "untrans.zip"
+            with zipfile.ZipFile(untrans_zip, "w") as zf:
+                zf.writestr("uploads/custom/export/info.txt", json.dumps(doc))
+            _, wu, _ = validate_zip(untrans_zip, target_locale="de")
+            self.assertTrue(any("imageUpload.title='Upload Your Photo'" in w for w in wu), wu)
+            clean_zip = t / "clean.zip"
+            with zipfile.ZipFile(clean_zip, "w") as zf:
+                zf.writestr("uploads/custom/export/info.txt", json.dumps(localized))
+            ec, wc, _ = validate_zip(clean_zip, target_locale="de")
+            self.assertEqual(ec, [], ec)
+            self.assertFalse(any("untranslated English" in w for w in wc), wc)
 
 
 if __name__ == "__main__":

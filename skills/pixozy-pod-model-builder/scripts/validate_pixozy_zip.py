@@ -1340,6 +1340,18 @@ def validate_template(
                             ):
                                 errors.append(f"{loc}: aiProcessing.{img_key} must use an https:// URL or bundled /uploads/... ZIP path")
 
+        # f2b. imageEffectSet metadata parity check (Admin effect selector needs imageEffectList)
+        eff_set = iu.get("imageEffectSet")
+        if isinstance(eff_set, dict):
+            eff_list_codes = eff_set.get("imageEffects")
+            if isinstance(eff_list_codes, list) and len(eff_list_codes) > 0:
+                eff_meta = eff_set.get("imageEffectList")
+                if not isinstance(eff_meta, list) or len(eff_meta) == 0:
+                    warnings.append(
+                        f"{loc}: imageUpload.imageEffectSet.imageEffects is non-empty ({eff_list_codes!r}) "
+                        f"without matching imageEffectList metadata — Pixozy Admin effect selector will appear blank!"
+                    )
+
         # f3. Clipart (option: 1) & ClipartGroup (option: 2) + categoryFollow + reposition checks
         if ltype == "image":
             img_opt = _as_dict(prop.get("individuation_image")).get("option")
@@ -1628,11 +1640,52 @@ def validate_template(
                 )
         elif ltype in ("text", "paragraph"):
             bt = _as_dict(prop.get("base_text") if ltype == "text" else prop.get("base_paragraph"))
-            ind = _as_dict(prop.get("individuation_text") if ltype == "text" else prop.get("individuation_paragraph"))
+            raw_ind = prop.get("individuation_text") if ltype == "text" else prop.get("individuation_paragraph")
+            ind = _as_dict(raw_ind)
+            is_shared_text = (
+                _as_dict(prop.get("anotherLayer")).get("layer") is not None
+                or bt.get("option") == 2
+                or (isinstance(sl, dict) and bool(sl.get("sharedSourceLayerId")))
+            )
             if l.get("visible") is not False and ind.get("option", 1) not in (0, "0") and "text" not in eff_hidden:
                 if INTERNAL_CONTROL_TITLE_RE.search(str(title)):
                     warnings.append(
                         f"{loc}: looks like an internal helper text field exposed to buyers"
+                    )
+                if ltype == "text" and not is_shared_text:
+                    if isinstance(raw_ind, dict):
+                        it_val = raw_ind.get("inputType")
+                        if not (isinstance(it_val, int) and not isinstance(it_val, bool) and it_val in (1, 2, 3, 4, 5)):
+                            errors.append(
+                                f"{loc}: editable text layer individuation_text.inputType must be an integer in 1..5 "
+                                f"(1=text, 2=number, 3=date, 4=english, 5=time; got {it_val!r}) — "
+                                f"Pixozy Admin preview form renders NO text input box without it!"
+                            )
+                    elif raw_ind is None:
+                        warnings.append(
+                            f"{loc}: editable text layer omits property.individuation_text "
+                            f"(recommended: option=1, inputType=1, inputParse=1, inputLimit=...)"
+                        )
+                if (
+                    ind.get("inputLimit") is None
+                    and any(k in d for d in (bt, ind) for k in ("maxLen", "maxLength"))
+                ):
+                    warnings.append(
+                        f"{loc}: text max length uses non-standard key ('maxLen'/'maxLength') without "
+                        f"individuation_text.inputLimit — Pixozy importer only maps inputLimit and will drop the limit!"
+                    )
+                if (
+                    ind.get("inputMinLength") is None
+                    and any("minLength" in d for d in (bt, ind))
+                ):
+                    warnings.append(
+                        f"{loc}: text min length uses non-standard key 'minLength' without "
+                        f"individuation_text.inputMinLength — Pixozy importer only maps inputMinLength!"
+                    )
+                if bt.get("defaultText") is not None and bt.get("text") is None:
+                    warnings.append(
+                        f"{loc}: base_text uses non-standard 'defaultText' without 'text' — "
+                        f"Pixozy Admin/importer reads base_text.text!"
                     )
                 if bt.get("previewShow", True) is False:
                     warnings.append(
@@ -1648,10 +1701,16 @@ def validate_template(
                     warnings.append(f"{loc}: buyer-editable text layer has opacity={op_val} — text will be invisible!")
                 stroke_col = tools.get("stroke")
                 stroke_w = tools.get("strokeWidth")
-                if isinstance(stroke_col, str) and stroke_col.strip() and is_finite_num(stroke_w) and stroke_w <= 0:
-                    warnings.append(
-                        f"{loc}: text layer defines stroke color {stroke_col!r} with strokeWidth={stroke_w} — outer stroke/border will NOT render!"
-                    )
+                if isinstance(stroke_col, str) and stroke_col.strip() and is_finite_num(stroke_w):
+                    if stroke_w <= 0:
+                        warnings.append(
+                            f"{loc}: text layer defines stroke color {stroke_col!r} with strokeWidth={stroke_w} — outer stroke/border will NOT render!"
+                        )
+                    elif tools.get("strokeEnable") is not True:
+                        warnings.append(
+                            f"{loc}: text layer sets stroke={stroke_col!r} and strokeWidth={stroke_w} without tools.strokeEnable=true — "
+                            f"Pixozy importer silently drops stroke on ordinary text unless strokeEnable=true!"
+                        )
                 tx, ty = tools.get("left"), tools.get("top")
                 if canvas_w and canvas_h and is_finite_num(tx) and is_finite_num(ty):
                     if tx < -canvas_w * 0.2 or tx > canvas_w * 1.2 or ty < -canvas_h * 0.2 or ty > canvas_h * 1.2:
@@ -1887,10 +1946,14 @@ def validate_template(
                     if isinstance(bo_text, str) and bo_text.strip():
                         label_candidates.append(("base_option.text", bo_text.strip()))
                 elif ltype == "image":
-                    for subk in ("individuation_image", "clipart", "clipartGroup"):
+                    for subk in ("individuation_image", "imageUpload", "clipart", "clipartGroup"):
                         st_val = _as_dict(prop.get(subk)).get("title")
                         if isinstance(st_val, str) and st_val.strip():
                             label_candidates.append((f"{subk}.title", st_val.strip()))
+                elif ltype == "calendar":
+                    cal_title = _as_dict(prop.get("calendar")).get("title")
+                    if isinstance(cal_title, str) and cal_title.strip():
+                        label_candidates.append(("calendar.title", cal_title.strip()))
                 if isinstance(sl_l, dict) and isinstance(sl_l.get("label"), str) and sl_l["label"].strip():
                     label_candidates.append(("pixozy.schema.label", sl_l["label"].strip()))
 

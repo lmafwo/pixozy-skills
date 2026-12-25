@@ -135,13 +135,20 @@
           },
           "property": {
             "base_text": {
-              "title": "Top Header Message",
-              "defaultText": "DRIVE SAFE · I LOVE YOU",
-              "requiredOn": false,
-              "maxLen": 36,
+              "text": "DRIVE SAFE · I LOVE YOU",
+              "option": 1,
               "renderToCanvas": true,
               "renderToMirrorCanvas": true,
               "previewShow": true
+            },
+            "individuation_text": {
+              "option": 1,
+              "title": "Top Header Message",
+              "inputType": 1,
+              "inputParse": 1,
+              "inputLimit": 36,
+              "placeholder": "DRIVE SAFE · I LOVE YOU",
+              "requiredOn": false
             }
           }
         },

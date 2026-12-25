@@ -162,20 +162,69 @@ Creates crisp die-cut sticker / double-layer acrylic / wooden outline borders ar
 
 Pixozy supports **two** clean AI upload patterns inside `property.imageUpload`:
 
-### Pattern A: Ordered Image Processing (`orderedProcessing` — Recommended!)
-Runs deterministic step-by-step AI pipelines with explicit buyer confirmation before committing the processed image:
+### `imageUpload.type` Modes (Critical!)
+In `info.txt`, `property.imageUpload.type` controls crop vs reposition mode:
+- `type: 1` — Plain upload (`cropEnabled: false`, `repositionEnabled: false`)
+- `type: 2` — Crop editor (`cropEnabled: true`, `repositionEnabled: false`)
+- `type: 3` — Interactive reposition on canvas (`cropEnabled: false`, `repositionEnabled: true`; supports `allowRotate: true`, `allowZoomOut: true`)
+
+### Pattern A: Standard Merchant AI Processing (`aiProcessing` + Optional Auto Cutout — Recommended Default!)
+Matches Pixozy Admin's built-in **「上传照片后使用 AI 处理」** switch + magic photo token **`{当前上传图片}`** + reference image + optional automatic background removal (`imageEffectSet.imageEffects: ["background.remove_background"]` with matching `imageEffectList`). Works across Shopify, Shoplazza, and Shopline AND supports free canvas drag/zoom (`type: 3`)!
+
+Supports **three** flexible sub-modes (see [`references/06-clipart-parts-and-ai-assets.md`](./06-clipart-parts-and-ai-assets.md) for full multi-layer examples):
+1. **Photo + Fixed Style Reference + Optional Cutout & Variables**: Use exact photo token `{当前上传图片}` (single braces, NOT `{{...}}`!) + bundled `referenceImage` (on a clean solid white `#FFFFFF` background when pairing with `remove_background`) + optional `promptInputs` + optional `imageEffectSet`.
+2. **Photo + Dynamic Clipart Style Reference (`referenceLayerId`)**: Bind an independent `clipart` (`option: 1`) or `clipartGroup` (`option: 2`) layer so the buyer's chosen clipart becomes the AI reference image (cannot combine with fixed `referenceImage`/`baseImage`).
+3. **Pure Text-to-Image (`mode: "text-to-image"`)**: No buyer upload needed; drives generation solely from `promptInputs` (buyer text/option layers). Must NOT set `referenceImage`, `baseImage`, `referenceLayerId`, or `{当前上传图片}`.
+
+```json
+"imageUpload": {
+  "type": 3,
+  "title": "Upload Photo",
+  "uploadRemark": "1. Upload a clear front-facing photo. 2. AI converts your photo and removes the background automatically (1-2 min).",
+  "requiredOn": true,
+  "initialFit": "contain",
+  "containAlign": "bottom-center",
+  "repositionEnabled": true,
+  "allowRotate": true,
+  "allowZoomOut": true,
+  "aiProcessing": {
+    "enabled": true,
+    "prompt": "Transform the couple in {当前上传图片} into a warm 3D hand-carved wooden caricature bust matching the reference image, isolated on a pure solid white background, no text",
+    "referenceImage": "/uploads/pixozy/my-product/style-ref.png",
+    "allowRegenerate": true
+  },
+  "imageEffectSet": {
+    "imageEffects": ["background.remove_background"],
+    "imageEffectList": [
+      {
+        "id": "remove-background",
+        "name": "Remove background",
+        "action": "remove_background",
+        "status": 1,
+        "price": 0,
+        "typeCode": "cutout",
+        "loadTime": 30
+      }
+    ],
+    "original_img_url": ""
+  }
+}
+```
+**Strict Validation Rules for `aiProcessing` & `imageEffectSet`**:
+- Every single-brace `{token}` in `prompt` (other than `{当前上传图片}`) MUST be declared in `promptInputs`, and every declared `promptInputs[].token` MUST appear in `prompt` (double braces `{{...}}` are literal text).
+- `promptInputs[].kind`: `"text"` (or omitted) must reference an independent `text`/`paragraph` layer; `"option"` must reference an independent `option` layer with non-empty options.
+- `referenceImage` / `baseImage` must be either a bundled `/uploads/...` path inside the ZIP (rewritten to HTTPS on import) or an `https://` URL; `referenceImage`, `baseImage`, and `referenceLayerId` are mutually exclusive.
+- Whenever `imageEffectSet.imageEffects` is non-empty, ALWAYS include the matching `imageEffectList` entry so Pixozy Admin's effect selector renders properly.
+- Cannot combine `orderedProcessing` with `aiProcessing.enabled: true` or `imageEffectSet.imageEffects`.
+
+### Pattern B: Ordered Image Processing (`orderedProcessing` — Specialized Crop / Solid-Black-Backdrop LED Pipelines)
+Use ONLY when you specifically need a deterministic step-by-step pipeline with `removeSolidBlackBackdrop: true` / `trimTransparentBounds: true` (e.g., glowing LED acrylic line-art on solid black backdrop). Note that `orderedProcessing` leaves Pixozy Admin's standard `aiProcessing` magic-token switch OFF and cannot combine with `type: 3` reposition or `imageEffectSet`.
 
 Allowed `order` values (ONLY these 4 combinations are valid!):
 1. `["generate"]` — AI style transfer / generation only
 2. `["crop", "generate"]` — buyer crops first, then AI generates
 3. `["generate", "crop"]` — AI generates first, then buyer crops
 4. `["generate", "remove-background"]` — AI generates, then removes background
-
-### `imageUpload.type` Modes (Critical!)
-In `info.txt`, `property.imageUpload.type` controls crop vs reposition mode:
-- `type: 1` — Plain upload (`cropEnabled: false`, `repositionEnabled: false`)
-- `type: 2` — Crop editor (`cropEnabled: true`, `repositionEnabled: false`)
-- `type: 3` — Interactive reposition on canvas (`cropEnabled: false`, `repositionEnabled: true`)
 
 ```json
 "imageUpload": {
@@ -204,35 +253,6 @@ In `info.txt`, `property.imageUpload.type` controls crop vs reposition mode:
 - `containAlign` (requires `initialFit: "contain"`) ONLY accepts: `"center"`, `"bottom-center"`, `"bottom-left"`, `"bottom-right"`, `"left-center"`, `"right-center"`.
 - `removeSolidBlackBackdrop: true` is ONLY valid when `order[0] === "crop"` (i.e. `["crop", "generate"]`).
 - `trimTransparentBounds: true` requires `removeSolidBlackBackdrop: true`, `initialFit: "contain"`, AND an explicit valid `containAlign` (e.g. `"bottom-center"`).
-
-### Pattern B: Direct AI Processing (`aiProcessing`)
-Supports **three** flexible sub-modes (see [`references/06-clipart-parts-and-ai-assets.md`](./06-clipart-parts-and-ai-assets.md) for full multi-layer examples):
-1. **Photo + Fixed Reference + Text/Option Variables**: Use exact photo token `{当前上传图片}` (single braces, NOT `{{...}}`!) + optional `referenceImage` + optional `promptInputs`.
-2. **Photo + Dynamic Clipart Style Reference (`referenceLayerId`)**: Bind an independent `clipart` (`option: 1`) or `clipartGroup` (`option: 2`) layer so the buyer's chosen clipart becomes the AI reference image (cannot combine with fixed `referenceImage`/`baseImage`).
-3. **Pure Text-to-Image (`mode: "text-to-image"`)**: No buyer upload needed; drives generation solely from `promptInputs` (buyer text/option layers). Must NOT set `referenceImage`, `baseImage`, `referenceLayerId`, or `{当前上传图片}`.
-
-```json
-"imageUpload": {
-  "type": 3,
-  "title": "Upload Portrait for AI Cartoon",
-  "requiredOn": true,
-  "initialFit": "cover",
-  "aiProcessing": {
-    "enabled": true,
-    "prompt": "Transform the person in {当前上传图片} into a warm watercolor illustration for {City}, clean white background, no text",
-    "referenceImage": "/uploads/pixozy/my-product/style-ref.png",
-    "promptInputs": [
-      { "token": "City", "layerId": "401", "kind": "text" }
-    ],
-    "allowRegenerate": true
-  }
-}
-```
-**Strict Validation Rules for `aiProcessing`**:
-- Every single-brace `{token}` in `prompt` (other than `{当前上传图片}`) MUST be declared in `promptInputs`, and every declared `promptInputs[].token` MUST appear in `prompt` (double braces `{{...}}` are literal text).
-- `promptInputs[].kind`: `"text"` (or omitted) must reference an independent `text`/`paragraph` layer; `"option"` must reference an independent `option` layer with non-empty options.
-- `referenceImage` / `baseImage` must be either a bundled `/uploads/...` path inside the ZIP (rewritten to HTTPS on import) or an `https://` URL; `referenceImage`, `baseImage`, and `referenceLayerId` are mutually exclusive.
-- Cannot combine `orderedProcessing` with `aiProcessing.enabled: true`.
 
 ---
 

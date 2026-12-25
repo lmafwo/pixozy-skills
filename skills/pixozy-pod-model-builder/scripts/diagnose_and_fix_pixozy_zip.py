@@ -267,6 +267,87 @@ def apply_autofixes_to_doc(
                         f"Layer {lid} ({title}): 隐藏多余单选项 ({only_name!r})，保留默认选项 valueDefault={def_id}"
                     )
 
+            # Fix 3: Editable text / paragraph Pixozy real-engine contract alignment
+            # (missing inputType -> Admin renders NO input box; maxLen/maxLength/minLength -> inputLimit/inputMinLength;
+            #  base_text.defaultText -> base_text.text; stroke + strokeWidth > 0 -> strokeEnable: true)
+            if ltype in ("text", "paragraph") and layer.get("visible") is not False and "text" not in eff_hidden:
+                prop = layer.setdefault("property", {}) if isinstance(layer.get("property"), dict) else None
+                tools = layer.get("tools") if isinstance(layer.get("tools"), dict) else None
+                if isinstance(prop, dict):
+                    bt_key = "base_text" if ltype == "text" else "base_paragraph"
+                    ind_key = "individuation_text" if ltype == "text" else "individuation_paragraph"
+                    bt = prop.get(bt_key)
+                    ind = prop.get(ind_key)
+                    is_shared_text = (
+                        _as_dict(prop.get("anotherLayer")).get("layer") is not None
+                        or (_as_dict(bt).get("option") == 2)
+                        or (isinstance(sl, dict) and bool(sl.get("sharedSourceLayerId")))
+                    )
+                    is_editable = _as_dict(ind).get("option", 1) not in (0, "0")
+                    text_fix_notes: List[str] = []
+
+                    if is_editable and not is_shared_text:
+                        if ltype == "text" and isinstance(ind, dict):
+                            it_val = ind.get("inputType")
+                            if not (isinstance(it_val, int) and not isinstance(it_val, bool) and it_val in (1, 2, 3, 4, 5)):
+                                ind["inputType"] = 1
+                                ind.setdefault("inputParse", 1)
+                                text_fix_notes.append("individuation_text.inputType -> 1")
+
+                        if isinstance(bt, dict) and bt.get("defaultText") is not None and bt.get("text") is None:
+                            bt["text"] = bt["defaultText"]
+                            bt.setdefault("option", 1)
+                            text_fix_notes.append(f"{bt_key}.text synced from defaultText")
+
+                        # Migrate maxLen / maxLength -> individuation_text.inputLimit & minLength -> inputMinLength
+                        max_alias = None
+                        for src_dict in (ind, bt):
+                            if isinstance(src_dict, dict):
+                                for k in ("maxLen", "maxLength"):
+                                    if _is_pos_int(src_dict.get(k)) and max_alias is None:
+                                        max_alias = src_dict[k]
+                        min_alias = None
+                        for src_dict in (ind, bt):
+                            if isinstance(src_dict, dict) and _is_pos_int(src_dict.get("minLength")) and min_alias is None:
+                                min_alias = src_dict["minLength"]
+
+                        if max_alias is not None and (_as_dict(ind).get("inputLimit") is None):
+                            if not isinstance(ind, dict):
+                                ind = {"option": 1, "title": title}
+                                if ltype == "text":
+                                    ind["inputType"] = 1
+                                    ind["inputParse"] = 1
+                                prop[ind_key] = ind
+                            ind["inputLimit"] = max_alias
+                            for src_dict in (ind, bt):
+                                if isinstance(src_dict, dict):
+                                    src_dict.pop("maxLen", None)
+                                    src_dict.pop("maxLength", None)
+                            text_fix_notes.append(f"{ind_key}.inputLimit={max_alias}")
+
+                        if min_alias is not None and (_as_dict(ind).get("inputMinLength") is None):
+                            if not isinstance(ind, dict):
+                                ind = {"option": 1, "title": title}
+                                if ltype == "text":
+                                    ind["inputType"] = 1
+                                    ind["inputParse"] = 1
+                                prop[ind_key] = ind
+                            ind["inputMinLength"] = min_alias
+                            for src_dict in (ind, bt):
+                                if isinstance(src_dict, dict):
+                                    src_dict.pop("minLength", None)
+                            text_fix_notes.append(f"{ind_key}.inputMinLength={min_alias}")
+
+                    if isinstance(tools, dict):
+                        sc = tools.get("stroke")
+                        sw = tools.get("strokeWidth")
+                        if isinstance(sc, str) and sc.strip() and is_finite_num(sw) and sw > 0 and tools.get("strokeEnable") is None:
+                            tools["strokeEnable"] = True
+                            text_fix_notes.append("tools.strokeEnable -> true")
+
+                    if text_fix_notes:
+                        fixes.append(f"Layer {lid} ({title}): 补齐真实引擎文本字段 ({'; '.join(text_fix_notes)})")
+
     return doc, fixes
 
 
