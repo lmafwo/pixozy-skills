@@ -1,24 +1,25 @@
 ---
 name: pixozy-storefront-launch-qa
 metadata:
-  version: "2.5.0"
+  version: "2.6.0"
   repository: "https://github.com/lmafwo/pixozy-skills"
 description: >-
-  End-to-end POD product launch, store CSV generation/validation, single-window
+  Goal-driven end-to-end POD product launch (single or 10+ product batch with
+  checkpoint resume), universal store CSV generation/validation, single-window
   Chrome admin import with strict tab reuse & auto-cleanup, Pixozy Tools design
   export, Pixozy Campaign (营销活动) print-area configuration, and competitor
   visual QA for Shopify, Shoplazza (店匠), and Shopline. Use whenever a merchant
-  shares a reference/competitor product URL to launch a similar personalized
-  product in their own store, generate and validate a universal
-  Shopify-compatible CSV, control Chrome to import and polish
-  price/variants/copy/images in store admin without spawning duplicate
+  shares one or multiple reference/competitor product URLs to launch similar
+  personalized products in their own store without stopping halfway, generate
+  and validate a universal Shopify-compatible CSV, control Chrome to import and
+  polish price/variants/copy/images in store admin without spawning duplicate
   windows/tabs, configure Pixozy Campaign mockups & print areas, or audit why a
   live preview differs from the reference (missing outer yellow/white border,
   blank mockup at Position 1, wrong detail-image order, custom text not
   showing, or undersized picture-in-picture preview).
 ---
 
-# Pixozy Storefront Launch & Visual QA (`v2.5.0`)
+# Pixozy Storefront Launch & Visual QA (`v2.6.0`)
 
 Launch personalized POD products from a **reference product URL** to a **verified live storefront** across **Shopify, Shoplazza (店匠), and Shopline** — pairing seamlessly with **`pixozy-pod-model-builder`** and the **Pixozy Tools** Chrome extension.
 
@@ -26,8 +27,11 @@ Launch personalized POD products from a **reference product URL** to a **verifie
 > 1. **Workspace-Only File I/O**: Save ALL outputs inside the **current working directory** (`./product-import.csv`, `./translations-de.json`, `./model-de.zip`, `./.pixozy-feedback/`). NEVER write to `~/`, `/tmp`, or parent directories outside the workspace unless the user explicitly gives that path.
 > 2. **Zero Unsolicited Network Calls**: Run all local scripts (`validate_store_csv.py`, `validate_pixozy_zip.py`, `diagnose_and_fix_pixozy_zip.py`, `localize_pixozy_zip.py`) **100% offline by default**. NEVER run `--check-update`, `--check-images`, `--check-remote-fonts`, `curl`, `git pull`, or live exchange-rate lookups unless the user explicitly asks! Only visit the exact reference URL and store admin URL provided by the user.
 > 3. **Keep Scraped Prices As-Is (价格按抓取原值，不做汇率换算)**: NEVER convert currencies, NEVER look up FX rates, and NEVER pause to ask about exchange rates! Take the exact scraped numeric price from the reference page, strip currency symbols (`$`/`€`/`£`), format with ASCII decimal dot (`29.99`, NEVER `29,99`), set `Published = FALSE` (Draft), and proceed directly without stalling.
-> 4. **Zero Unnecessary Confirmation Stops**: Do NOT interrupt mid-task for minor defaults or routine file writes; only pause for real blockers (e.g. store admin login credentials or explicit publish/delete approval).
+> 4. **Goal-Driven Autonomous Completion — NEVER Stop Halfway (以终态完成为目标，严禁半途交差)**:
+>    - Drive straight through **Phase 1 → Phase 5.5** without pausing between phases or stopping at item 4 of a 10-product batch to ask *"should I continue the remaining 6?"*. Apply routine defaults directly (`Published = FALSE`, scraped prices, auto `--fix`, localized copy/SKU/Campaign title).
+>    - **ONLY 5 valid stop conditions**: (1) login/2FA/CAPTCHA, (2) missing store URL or unapproved publish/delete/payment, (3) unrecoverable account/plugin/5xx failure, (4) same step failed after 3 distinct retries OR Phase 5 QA failed after 2 closed-loop repair rounds, (5) user cancels. Wait cleanly through async imports/exports, auto-repair validator & QA defects, isolate per-item failures in batches so remaining items still finish, and persist progress to `./.pixozy-launch-state.json` (idempotent `"继续"` resume; auto-deleted once `COMPLETED`). Full protocol: [`references/06-autonomous-completion-and-checkpoint.md`](./references/06-autonomous-completion-and-checkpoint.md).
 > 5. **Single-Window Chrome Tab Budget & Auto-Close (零新窗口、防重复开页、验完必关)**: Use ONLY native browser-tool calls (`list_pages` / `select_page` / `navigate` / `close_page` — NEVER AppleScript `osascript`, NEVER `open -a "Google Chrome"`, NEVER extra Playwright launches!). Follow the strict **`2 Anchor + 2 Temp Slot`** lifecycle below so Chrome RAM stays low and zero temporary product tabs remain after QA passes.
+> 6. **10+ Product Batch Optimization (多品提效，单轮扛完 10 品)**: For `>= 2` products, harvest all reference URLs via **slim JS extraction** (never flood context with 50 KB full DOM trees!) while exporting Tools ZIPs on the single `REF_TAB` → merge ALL products into **ONE** contiguous `./batch-products-import.csv` (1 validation + 1 store upload instead of 10!) → batch-fix/localize all ZIPs in 1 shell pass → run Track 2 Campaign + QA + auto-close silently through `1..N`.
 
 ---
 
@@ -35,7 +39,7 @@ Launch personalized POD products from a **reference product URL** to a **verifie
 
 Full rules & host MCP/Memory Saver setup: [`references/05-chrome-tab-lifecycle-and-memory.md`](./references/05-chrome-tab-lifecycle-and-memory.md). Every browser step MUST obey these 6 iron rules:
 
-1. **Snapshot Baseline First**: Before opening any URL, run `list_pages` and record all pre-existing tabs as `baseline_tabs` (read-only whitelist — **NEVER auto-close user baseline tabs**; for batches of `>= 2` products, persist the ledger to workspace-local `./.pixozy-tab-ledger.json` to survive context compaction).
+1. **Snapshot Baseline First**: Before opening any URL, run `list_pages` and record all pre-existing tabs as `baseline_tabs` (read-only whitelist — **NEVER auto-close user baseline tabs**; for batches of `>= 2` products, persist `tab_ledger` inside unified workspace-local `./.pixozy-launch-state.json` to survive context compaction).
 2. **`2 Anchor + 2 Temp Slot` Cap (并发封顶)**:
    - **Anchors (≤ 2, reuse in-place, never duplicate, keep at end)**: `STORE_ADMIN_TAB` (matched strictly by store host/handle — never cross-store!) + `PIXOZY_ADMIN_TAB` (`app.getpixozy.com` matched by `platform`/store; merged into `STORE_ADMIN_TAB` on Shopify embedded iframe). Confirm saved state before navigating in-place.
    - **Temp Slots (≤ 2, auto-close when done)**: `REF_TAB` (max 1 competitor URL) + `PREVIEW_TAB` (max 1 live storefront preview). When switching to a different product, swap **1-for-1** (close old temp tab → open next) to free heavy Canvas/SPA renderer memory!
@@ -75,6 +79,7 @@ Read:
 - Export compatibility report, Size×Color×Length matrix QA & 4-stage bug triage: [`references/03-export-compatibility-and-bug-triage.md`](./references/03-export-compatibility-and-bug-triage.md)
 - Cross-language & minor-language localization (`EN → DE / FR / ES / IT / PT / NL / PL / JA / KO / AR / HE`): [`references/04-multilingual-localization-guide.md`](./references/04-multilingual-localization-guide.md)
 - Single-window Chrome tab lifecycle, `2+2` slot reuse, anti-index-drift guards & auto-cleanup: [`references/05-chrome-tab-lifecycle-and-memory.md`](./references/05-chrome-tab-lifecycle-and-memory.md)
+- Goal-driven autonomous completion, 10+ product batch pipeline & `./.pixozy-launch-state.json` checkpoint resume: [`references/06-autonomous-completion-and-checkpoint.md`](./references/06-autonomous-completion-and-checkpoint.md)
 
 ---
 
@@ -113,16 +118,14 @@ When controlling Chrome to upload into **Shopify / Shoplazza (店匠) / Shopline
 ---
 
 ### Phase 4: Pixozy Tools Export & Campaign (`营销活动`) Configuration
-1. **Design Model Preparation & Tools ZIP Localization (`123456` Encrypted ZIPs Supported Natively!)**:
+1. **Design Model Preparation — Fix First, Then Localize (`123456` Encrypted ZIPs Supported Natively!)**:
    - Export the customization model ZIP via **Pixozy Tools Chrome extension** directly from the existing `REF_TAB` (default WinZip AES-256 password is **`123456`**; do **NOT** close `REF_TAB` until export finishes and no `.crdownload` remains!) or author/adapt one using `pixozy-pod-model-builder`.
-   - **If the merchant's store operates in a non-English / minor language (`de`, `fr`, `es`, `it`, `pt`, `nl`, `pl`, `ja`, `ko`, `ar`, `he`, etc.)**, translate the exported Tools ZIP's buyer-facing contents safely BEFORE importing into Pixozy Admin using `localize_pixozy_zip.py` (automatically decrypts `123456`, extracts ONLY safe buyer labels/options/sample text while protecting IDs/hidden internal layers/AI tokens, applies translations + optional font replacement, and re-compresses with Pixozy-compatible WinZip AES-256 `123456`):
+   - **Step 4.1 — Run Diagnostics & Auto-Fix FIRST** (`diagnose_and_fix_pixozy_zip.py` writes `./<name>-fixed.zip` inside the current workspace by default and hides leaked controls like `Template` BEFORE localization so you never waste steps translating hidden fields!):
      ```bash
-     python3 ../pixozy-pod-model-builder/scripts/localize_pixozy_zip.py extract ./tools-export.zip --target-locale de --prefill-builtin --out ./translations-de.json
-     # Fill remaining empty translations in translations-de.json, then apply & re-compress:
-     python3 ../pixozy-pod-model-builder/scripts/localize_pixozy_zip.py apply ./tools-export.zip --translations ./translations-de.json --target-locale de --out ./tools-export-de.zip
+     python3 ../pixozy-pod-model-builder/scripts/diagnose_and_fix_pixozy_zip.py ./tools-export.zip \
+       --fix --out ./tools-export-fixed.zip
      ```
-   - Always run `../pixozy-pod-model-builder/scripts/diagnose_and_fix_pixozy_zip.py <model.zip> [--target-locale de] --fix --out <model-fixed.zip>` BEFORE importing into Pixozy Admin and check its **`📋 导出兼容性与风险评估`** (`READY` / `NEEDS_REVIEW` / `BLOCKED`) to catch:
-     - **Minor-language font glyph gaps (`ÄÖÜß`, `éèçà`, `ñ`, `łśż`, CJK/RTL)** and untranslated English buyer-form labels/options when `--target-locale` is set (also enable the store's language in **Pixozy Admin → Settings → Storefront Languages** for Pixozy's 14 built-in UI languages!)
+     Inspect its **`📋 导出兼容性与风险评估`** (`READY` / `NEEDS_REVIEW` / `BLOCKED`) to catch:
      - Extra leaked `Template` options (hidden-control slot mismatch) or exposed internal/variant-mapping fields (`Size (map theo variant)`, `Name Size (...)`) and duplicate visible buyer inputs
      - Broken `dependsOnLayerId` / option values or unwired color/visual options that fail to update the preview when switched
      - Overlapping text layers with identical conditions (text ghosting/doubling) or lost outer strokes (`strokeWidth: 0`)
@@ -131,6 +134,13 @@ When controlling Chrome to upload into **Shopify / Shoplazza (店匠) / Shopline
      - Editable text with `previewShow: false`, `opacity: 0`, off-canvas coordinates, or fragile third-party external fonts
      - Missing outer yellow/white border (`imageContourBorder` / `stroke`)
      - Picture-in-picture undersized `imported_previews` print rects
+   - **Step 4.2 — Localize for Non-English / Minor-Language Stores (`de`, `fr`, `es`, `it`, `pt`, `nl`, `pl`, `ja`, `ko`, `ar`, `he`, etc.)**:
+     Translate buyer-facing contents safely on `./tools-export-fixed.zip` using `localize_pixozy_zip.py` (automatically decrypts `123456`, extracts ONLY safe buyer labels/options/sample text across arbitrarily nested `clipartGroup` trees while protecting IDs/hidden internal layers/AI tokens, applies translations + optional `--replace-font`, re-compresses with Pixozy-compatible WinZip AES-256 `123456`, and runs `--target-locale` font glyph & label validation — also enable the store's language in **Pixozy Admin → Settings → Storefront Languages** for Pixozy's 14 built-in UI languages!):
+     ```bash
+     python3 ../pixozy-pod-model-builder/scripts/localize_pixozy_zip.py extract ./tools-export-fixed.zip --target-locale de --prefill-builtin --out ./translations-de.json
+     # Fill remaining empty translations in translations-de.json, then apply, re-compress & validate:
+     python3 ../pixozy-pod-model-builder/scripts/localize_pixozy_zip.py apply ./tools-export-fixed.zip --translations ./translations-de.json --target-locale de --out ./tools-export-de.zip
+     ```
 2. **Import into Pixozy Admin → Artworks (`定制模型`)** using the single matching **`PIXOZY_ADMIN_TAB`** (`app.getpixozy.com` matched by `platform`/store; merged with `STORE_ADMIN_TAB` on Shopify embedded iframe — never open a 2nd Pixozy tab!), verify both **Preview (`成品预览`)** and **Production (`生产稿`)** tabs, then save once before navigating in-place.
 3. **Configure Pixozy Campaign (`营销活动`)**:
    - Bind the store product and map EVERY store variant (`Color` / `Size` / `Style`) cleanly.
@@ -154,8 +164,8 @@ Compare the **original reference product URL** and **your live storefront previe
 | 6 | **Production Output Purity** | Pixozy Admin `生产稿` tab outputs pure print/embroidery artwork with zero background mockup or preview-only sheen, and matches each size variant's physical dimensions (plus front/back for double-sided items). |
 
 #### Phase 5.5: Mandatory Post-QA Chrome Tab Auto-Cleanup (验收通过即关临时标签)
-- **All 6 Gates PASSED (`预览检查无问题`)**: Call a fresh `list_pages`, verify each target URL/title is `task_owned` (NEVER in `baseline_tabs`) and `total_tabs >= 2`, then **`close_page` BOTH `REF_TAB` AND `PREVIEW_TAB` plus ALL task-owned popups** (leaving `0` temporary product tabs open; put the clickable storefront preview URL in your text summary, and remove `./.pixozy-tab-ledger.json` if created for a batch). For multi-product batches, run this cleanup after **every single completed product** before moving to the next product.
-- **QA FAILED or Task BLOCKED**: Close unneeded temporary/retry tabs, keeping ONLY the single failing `PREVIEW_TAB` (or blocking login/error tab) open for inspection.
+- **All 6 Gates PASSED (`预览检查无问题`)**: Call a fresh `list_pages`, verify each target URL/title is `task_owned` (NEVER in `baseline_tabs`) and `total_tabs >= 2`, then **`close_page` BOTH `REF_TAB` AND `PREVIEW_TAB` plus ALL task-owned popups** (leaving `0` temporary product tabs open; put the clickable storefront preview URL in your text summary). For multi-product batches, run this cleanup after **every single completed product**, update `./.pixozy-launch-state.json`, and continue straight to the next product until `N/N` finish (deleting `./.pixozy-launch-state.json` once the entire batch is `COMPLETED`).
+- **QA FAILED or Task BLOCKED**: First attempt up to **2 closed-loop repair rounds** for fixable defects (gallery order, print area, model z-order/border). Only if still failing or hitting a hard blocker: save checkpoint to `./.pixozy-launch-state.json`, close unneeded temporary/retry tabs, keep ONLY the single failing `PREVIEW_TAB` (or blocking login/error tab) open (in a batch, isolate the failed item and continue remaining products!).
 - **Cleanup Receipt (Required in Final Report)**: Always include:
   `Chrome 标签清理：本次新建/弹出 X 个临时标签，已自动关闭 Y 个（含竞品页与已通过验收的成品预览页），保留 Z 个（零误关原有标签）。`
 
@@ -172,5 +182,6 @@ Compare the **original reference product URL** and **your live storefront previe
 | [`references/03-export-compatibility-and-bug-triage.md`](./references/03-export-compatibility-and-bug-triage.md) | Export Compatibility Risk Gate, 3×3×4 Size×Color×Length Matrix QA, complex nested/character-slot & couple-set checklists, 4-stage attribution triage, and privacy-redacted Bug Report template |
 | [`references/04-multilingual-localization-guide.md`](./references/04-multilingual-localization-guide.md) | Cross-language & minor-language launch playbook (`EN → DE/FR/ES/IT/PT/NL/PL/JA/KO/AR/HE`), Pixozy 14-language storefront packs, safe-vs-forbidden JSON translation table, bundled font diacritic checks, and metric/price rules |
 | [`references/05-chrome-tab-lifecycle-and-memory.md`](./references/05-chrome-tab-lifecycle-and-memory.md) | Single-window Chrome tab lifecycle, `2 Anchor + 2 Temp` slot reuse, tracking-param-only URL normalization, anti-index-drift & `.crdownload` guards, auto-close `REF_TAB` + `PREVIEW_TAB` on QA pass, and host Codex MCP / Chrome Memory Saver setup |
+| [`references/06-autonomous-completion-and-checkpoint.md`](./references/06-autonomous-completion-and-checkpoint.md) | Goal-driven autonomous completion (`COMPLETED` vs `BLOCKED_WITH_CHECKPOINT`), 5-blocker stop whitelist, 10+ product batch pipeline (single merged CSV + slim JS extraction + 1-shot ZIP batch), per-item failure isolation, unified `./.pixozy-launch-state.json` idempotent resume & Codex CLI auto-resume loop |
 | [`scripts/validate_store_csv.py`](./scripts/validate_store_csv.py) | Zero-dependency CSV pre-flight validator (hero image Position 1 guard, blank-base leak detection, gallery sequence, variants/pricing, `--target-locale` translation/metric/comma-decimal checks, competitor leak scan, optional `--check-images`) |
 | `../pixozy-pod-model-builder/` | Companion skill for building, diagnosing, and auto-fixing Pixozy customization model ZIPs |

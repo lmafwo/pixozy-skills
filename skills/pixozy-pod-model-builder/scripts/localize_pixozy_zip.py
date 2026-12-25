@@ -34,7 +34,7 @@ import re
 import sys
 import zipfile
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from pixozy_zip_io import DEFAULT_PIXOZY_ZIP_PASSWORD, is_zip_winzip_aes, read_zip_entry_bytes, write_pixozy_zip
@@ -389,6 +389,21 @@ BUILTIN_POD_GLOSSARY: Dict[str, Dict[str, str]] = {
 }
 
 
+def _expand_clipart_category_ids(all_cats: Sequence[Dict[str, Any]], root_ids: Set[int]) -> Set[int]:
+    """Iteratively expand nested clipart_categories / resource trees to arbitrary depth (cycle-safe)."""
+    expanded: Set[int] = set(root_ids)
+    changed = True
+    while changed:
+        changed = False
+        for c in all_cats:
+            pid = c.get("pid")
+            cid = c.get("id")
+            if _is_pos_int(pid) and pid in expanded and _is_pos_int(cid) and cid not in expanded:
+                expanded.add(cid)
+                changed = True
+    return expanded
+
+
 def _find_manifest_info(infos: List[zipfile.ZipInfo]) -> Optional[zipfile.ZipInfo]:
     for info in infos:
         low = info.filename.replace("\\", "/").lstrip("/").lower()
@@ -475,6 +490,8 @@ def extract_translatable_strings_from_doc(
     # 1. Model display names
     if isinstance(artwork, dict) and artwork.get("name"):
         rec(artwork.get("name"), "model_name", "artwork.name")
+    if isinstance(raw_doc.get("pixozy"), dict) and raw_doc["pixozy"].get("name"):
+        rec(raw_doc["pixozy"].get("name"), "model_name", "pixozy.name")
     if isinstance(canonical_schema, dict) and canonical_schema.get("name"):
         rec(canonical_schema.get("name"), "model_name", "pixozy.schema.name")
 
@@ -632,11 +649,8 @@ def extract_translatable_strings_from_doc(
             raw_list = artwork.get(top_key)
             if isinstance(raw_list, list):
                 all_cats.extend((top_key, c) for c in raw_list if isinstance(c, dict))
-        # Expand root clipartGroup IDs to include their child categories
-        expanded_cat_ids = set(visible_clipart_cat_ids)
-        for _tk, c in all_cats:
-            if _is_pos_int(c.get("pid")) and c["pid"] in visible_clipart_cat_ids and _is_pos_int(c.get("id")):
-                expanded_cat_ids.add(c["id"])
+        # Expand root clipartGroup IDs across arbitrary nesting depth (cycle-safe)
+        expanded_cat_ids = _expand_clipart_category_ids([c for _tk, c in all_cats], visible_clipart_cat_ids)
         for tk, c in all_cats:
             cid = c.get("id")
             if not _is_pos_int(cid) or cid not in expanded_cat_ids:
@@ -913,10 +927,7 @@ def apply_translations_to_doc(
             raw_list = artwork.get(top_key)
             if isinstance(raw_list, list):
                 all_cats.extend(c for c in raw_list if isinstance(c, dict))
-        expanded_cat_ids = set(visible_clipart_cat_ids)
-        for c in all_cats:
-            if _is_pos_int(c.get("pid")) and c["pid"] in visible_clipart_cat_ids and _is_pos_int(c.get("id")):
-                expanded_cat_ids.add(c["id"])
+        expanded_cat_ids = _expand_clipart_category_ids(all_cats, visible_clipart_cat_ids)
         for c in all_cats:
             cid = c.get("id")
             if not _is_pos_int(cid) or cid not in expanded_cat_ids:
@@ -1032,7 +1043,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_ext.add_argument("--target-locale", required=True, help="Target language code or alias (e.g. de, fr, es, pl, ja)")
     p_ext.add_argument("--password", default=DEFAULT_PIXOZY_ZIP_PASSWORD, help="Input ZIP password (default: 123456)")
     p_ext.add_argument("--prefill-builtin", action="store_true", help="Pre-fill high-frequency POD labels/options from built-in glossary")
-    p_ext.add_argument("--out", help="Output JSON path (default: <zip_stem>-<locale>-strings.json)")
+    p_ext.add_argument("--out", help="Output JSON path (default: ./<zip_stem>-<locale>-strings.json in current working directory)")
 
     p_app = sub.add_parser("apply", help="Apply translated JSON to a Pixozy ZIP non-destructively, re-compress, and re-validate")
     p_app.add_argument("zip_path", help="Input Pixozy model ZIP (kept untouched)")
@@ -1070,19 +1081,19 @@ def main(argv: Optional[List[str]] = None) -> int:
                 f"(supported Pixozy locales: {', '.join(sorted(SUPPORTED_STOREFRONT_LOCALES))})",
                 file=sys.stderr,
             )
-        with zipfile.ZipFile(zp, "r") as zin:
-            minfo = _find_manifest_info(zin.infolist())
-            if minfo is None:
-                print("Error: No Pixozy manifest (info.txt or artwork.json) found in ZIP", file=sys.stderr)
-                return 2
-            try:
+        try:
+            with zipfile.ZipFile(zp, "r") as zin:
+                minfo = _find_manifest_info(zin.infolist())
+                if minfo is None:
+                    print("Error: No Pixozy manifest (info.txt or artwork.json) found in ZIP", file=sys.stderr)
+                    return 2
                 raw_doc = json.loads(read_zip_entry_bytes(zin, zp, minfo, password=args.password).decode("utf-8-sig"))
-            except Exception as exc:
-                print(f"Error: Failed to decrypt/parse manifest: {exc}", file=sys.stderr)
-                return 2
+        except (OSError, zipfile.BadZipFile, ValueError, json.JSONDecodeError) as exc:
+            print(f"Error: Failed to open/decrypt/parse ZIP {zp}: {exc}", file=sys.stderr)
+            return 2
 
         extracted = extract_translatable_strings_from_doc(raw_doc, norm_loc, prefill_builtin=args.prefill_builtin)
-        out_path = Path(args.out) if args.out else zp.with_name(f"{zp.stem}-{norm_loc}-strings.json")
+        out_path = Path(args.out) if args.out else (Path.cwd() / f"{zp.stem}-{norm_loc}-strings.json")
         out_path.parent.mkdir(parents=True, exist_ok=True)
         out_path.write_text(json.dumps(extracted, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         print(f"=== Pixozy ZIP 翻译词条提取完成 (Skills v{read_skill_version()}) ===")

@@ -438,7 +438,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     )
     parser.add_argument("zip_path", nargs="?", help="Path to Pixozy model ZIP (artwork.json or info.txt)")
     parser.add_argument("--fix", action="store_true", help="Apply safe auto-fixes and emit a new ZIP")
-    parser.add_argument("--out", help="Output path for fixed ZIP (default: <name>-fixed.zip)")
+    parser.add_argument("--out", help="Output path for fixed ZIP (default: ./<name>-fixed.zip in current working directory)")
     parser.add_argument(
         "--hide-single-option",
         action="store_true",
@@ -502,14 +502,28 @@ def main(argv: Optional[List[str]] = None) -> int:
     post_summary: Optional[Dict[str, Any]] = None
 
     if args.fix:
-        out_path = Path(args.out) if args.out else zp.with_name(f"{zp.stem}-fixed.zip")
-        fixes, fixed_out = fix_pixozy_zip(
-            zp,
-            out_path,
-            hide_single_option=args.hide_single_option,
-            password=args.password,
-            encrypt_password=args.encrypt_password,
-        )
+        out_path = Path(args.out) if args.out else (Path.cwd() / f"{zp.stem}-fixed.zip")
+        try:
+            fixes, fixed_out = fix_pixozy_zip(
+                zp,
+                out_path,
+                hide_single_option=args.hide_single_option,
+                password=args.password,
+                encrypt_password=args.encrypt_password,
+            )
+        except (OSError, zipfile.BadZipFile, ValueError, json.JSONDecodeError) as exc:
+            if args.json:
+                print(json.dumps({
+                    "skill_version": read_skill_version(),
+                    "input": str(zp),
+                    "errors": errors,
+                    "warnings": warnings,
+                    "summary": summary,
+                    "fix_error": str(exc),
+                }, ensure_ascii=False, indent=2))
+            else:
+                print(f"Error: --fix failed for {zp}: {exc}", file=sys.stderr)
+            return 2
         post_pwd = (
             args.password
             if args.encrypt_password.lower() in ("auto", "none", "")

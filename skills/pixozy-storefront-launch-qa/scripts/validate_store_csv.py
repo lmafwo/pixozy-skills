@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import io
 import json
 import math
 import re
@@ -217,7 +218,7 @@ def validate_store_csv(
     except UnicodeDecodeError as e:
         return [f"CSV must be valid UTF-8: {e}"], warnings, summary
 
-    reader = csv.DictReader(text.splitlines())
+    reader = csv.DictReader(io.StringIO(text, newline=""))
     headers = set(reader.fieldnames or [])
     if not headers:
         return ["CSV file is empty or missing header row"], warnings, summary
@@ -235,10 +236,13 @@ def validate_store_csv(
         errors.append("CSV contains header only (0 product rows)")
         return errors, warnings, summary
 
-    # Group rows by Handle & detect unquoted-comma overflow + case-only Handle collisions
+    # Group rows by Handle & detect unquoted-comma overflow, case-only Handle collisions, and non-contiguous Handle rows
     products_by_handle: Dict[str, List[Tuple[int, Dict[str, str]]]] = {}
     handles_lower: Dict[str, str] = {}
     seen_skus: Dict[str, Tuple[str, int]] = {}
+    prev_handle_low: Optional[str] = None
+    finished_handles_low: Set[str] = set()
+    reported_interleaved: Set[str] = set()
     for row_num, row in enumerate(rows, start=2):
         if None in row and row[None]:
             errors.append(
@@ -249,6 +253,15 @@ def validate_store_csv(
             errors.append(f"Row {row_num}: missing Handle")
             continue
         h_low = handle.lower()
+        if prev_handle_low is not None and h_low != prev_handle_low:
+            finished_handles_low.add(prev_handle_low)
+        if h_low in finished_handles_low and h_low not in reported_interleaved:
+            errors.append(
+                f"Row {row_num}: non-contiguous Handle '{handle}' reappears after another product "
+                f"(Shopify/Shoplazza/Shopline require all rows of the same Handle to be grouped contiguously!)"
+            )
+            reported_interleaved.add(h_low)
+        prev_handle_low = h_low
         if h_low in handles_lower and handles_lower[h_low] != handle:
             errors.append(
                 f"Row {row_num}: case-only Handle collision '{handle}' conflicts with '{handles_lower[h_low]}' (will split product on import!)"

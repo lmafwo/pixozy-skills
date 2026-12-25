@@ -20,9 +20,9 @@ This protocol enforces **zero new Chrome windows**, **strict URL deduplication &
 2. **Iron Rule — Never Auto-Close Baseline Tabs**: NEVER close any tab that was already open before the task began (e.g., the merchant's Google Sheets product tracker, unrelated admin tabs, or chat windows).
    - If a pre-existing baseline tab already matches the target reference URL or store admin, **reuse it in-place** without opening a duplicate, and leave it intact at task end.
    - If `list_pages` reveals a large pre-existing backlog of duplicate historical tabs (e.g., 15+ old Duckbe/store tabs opened before this session), do **NOT** close them unilaterally — briefly inform the merchant and only clean them up if the merchant explicitly confirms.
-3. **Batch Persistence (`./.pixozy-tab-ledger.json`)**:
+3. **Unified Checkpoint Persistence (`./.pixozy-launch-state.json`)**:
    - For single-product launches, keep a concise 3-line `Tab Ledger` at the top of your Phase 1 Visual Ledger (`baseline_count`, `anchors`, `task_owned_temp_urls`).
-   - For multi-product batches (`>= 2` products), persist `baseline_tabs` and `task_owned_tabs` to workspace-local `./.pixozy-tab-ledger.json` (stays inside the current working directory — zero outside-workspace permission prompts!) so context compaction never causes the agent to forget which tabs it created vs which tabs belong to the user. Remove `./.pixozy-tab-ledger.json` once the batch finishes and closes cleanly (or keep if paused mid-batch).
+   - For multi-product batches (`>= 2` products), persist `baseline_tabs` and `task_owned_tabs` inside the unified workspace-local checkpoint **`./.pixozy-launch-state.json`** (`tab_ledger` field — see [`06-autonomous-completion-and-checkpoint.md`](./06-autonomous-completion-and-checkpoint.md)) so context compaction never causes the agent to forget which tabs it created vs which tabs belong to the user (stays inside the current working directory — zero outside-workspace permission prompts!). Remove `./.pixozy-launch-state.json` once the entire batch finishes and closes cleanly (keep only if paused on a hard blocker for `"继续"` resume).
 
 ---
 

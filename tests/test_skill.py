@@ -756,7 +756,7 @@ class TestPixozySkillScripts(unittest.TestCase):
         sys.path.insert(0, str(launch_scripts))
         from validate_store_csv import read_skill_version as launch_ver, validate_store_csv
 
-        self.assertEqual(launch_ver(), "2.5.0")
+        self.assertEqual(launch_ver(), "2.6.0")
 
         with tempfile.TemporaryDirectory() as tmp:
             t = Path(tmp)
@@ -2164,7 +2164,7 @@ class TestPixozySkillScripts(unittest.TestCase):
         launch_dir = repo_root / "skills/pixozy-storefront-launch-qa"
 
         # 1. Version parity across VERSION files, SKILL.md frontmatter/headings, README & CHANGELOG
-        expected = "2.5.0"
+        expected = "2.6.0"
         self.assertEqual((builder_dir / "VERSION").read_text(encoding="utf-8").strip(), expected)
         self.assertEqual((launch_dir / "VERSION").read_text(encoding="utf-8").strip(), expected)
         builder_skill = (builder_dir / "SKILL.md").read_text(encoding="utf-8")
@@ -2199,7 +2199,7 @@ class TestPixozySkillScripts(unittest.TestCase):
             "platform",
             "total_tabs >= 2",
             ".crdownload",
-            "./.pixozy-tab-ledger.json",
+            "./.pixozy-launch-state.json",
             "osascript",
             "预览检查无问题",
             "Chrome 标签清理：",
@@ -2219,6 +2219,185 @@ class TestPixozySkillScripts(unittest.TestCase):
             for rel in link_re.findall(content):
                 resolved = (skill_file.parent / rel).resolve()
                 self.assertTrue(resolved.exists(), f"Broken link '{rel}' in {skill_file}")
+
+    def test_v260_csv_multiline_word_boundaries_and_interleaved_handles(self):
+        """Regression for v2.6.0 P1: preserve multiline Body (HTML) newlines & flag non-contiguous batch Handles."""
+        launch_scripts = Path(__file__).resolve().parents[1] / "skills/pixozy-storefront-launch-qa/scripts"
+        sys.path.insert(0, str(launch_scripts))
+        from validate_store_csv import validate_store_csv
+
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            # 1. Multiline Body (HTML) must NOT glue lines together across \n
+            ml_csv = t / "multiline.csv"
+            ml_csv.write_text(
+                'Handle,Title,Body (HTML),Vendor,Published,Option1 Name,Option1 Value,Variant Price,Image Src,Image Position\n'
+                'p1,"Geschenk","<p>Free\nshipping</p>\n<p>Gossby\nBrand</p>\n<p>20 cm</p>",MyBrand,FALSE,Größe,Klein,29.99,https://cdn.mybrand.com/h.jpg,1\n',
+                encoding="utf-8",
+            )
+            errs, warns, _ = validate_store_csv(ml_csv, target_locale="de", competitor_brands=["Gossby"])
+            self.assertTrue(any("competitor brand 'Gossby'" in e for e in errs), errs)
+            self.assertTrue(any("untranslated English" in w for w in warns), warns)
+
+            # 2. Interleaved (non-contiguous) Handle rows must be rejected
+            interleaved = t / "interleaved.csv"
+            interleaved.write_text(
+                'Handle,Title,Body (HTML),Vendor,Published,Option1 Name,Option1 Value,Variant Price,Image Src,Image Position\n'
+                'prod-1,"Prod 1","<p>Desc 1</p>",MyBrand,FALSE,Size,Small,29.99,https://cdn.mybrand.com/1a.jpg,1\n'
+                'prod-2,"Prod 2","<p>Desc 2</p>",MyBrand,FALSE,Size,Small,19.99,https://cdn.mybrand.com/2a.jpg,1\n'
+                'prod-1,,,,,Size,Large,39.99,https://cdn.mybrand.com/1b.jpg,2\n',
+                encoding="utf-8",
+            )
+            e_int, _, _ = validate_store_csv(interleaved)
+            self.assertTrue(any("non-contiguous Handle 'prod-1'" in e for e in e_int), e_int)
+
+            # 3. Clean 10-product merged DE batch CSV passes cleanly
+            rows = ['Handle,Title,Body (HTML),Vendor,Type,Tags,Published,Option1 Name,Option1 Value,Variant SKU,Variant Price,Variant Compare At Price,Image Src,Image Position,Image Alt Text,Variant Image']
+            for i in range(1, 11):
+                rows.append(f'prod-{i},"Personalisiertes Geschenk {i}","<p>Maße: 20 x 30 cm</p>",MyBrand,Geschenke,"geschenk,custom",FALSE,Größe,Klein,SKU-{i}-S,29.99,39.99,https://cdn.mybrand.com/p{i}-hero.jpg,1,"Fertiges Geschenk {i}",https://cdn.mybrand.com/p{i}-hero.jpg')
+                rows.append(f'prod-{i},,,,,,,Größe,Groß,SKU-{i}-L,39.99,49.99,https://cdn.mybrand.com/p{i}-detail.jpg,2,"Detailansicht {i}",https://cdn.mybrand.com/p{i}-detail.jpg')
+            batch10 = t / "batch10.csv"
+            batch10.write_text("\n".join(rows) + "\n", encoding="utf-8")
+            e10, w10, s10 = validate_store_csv(batch10, target_locale="de", competitor_domains=["duckbe.com"], competitor_brands=["Duckbe"])
+            self.assertEqual(e10, [], e10)
+            self.assertEqual(w10, [], w10)
+            self.assertEqual(len(s10["products"]), 10)
+
+    def test_v260_workspace_local_default_outputs_and_graceful_zip_errors(self):
+        """Regression for v2.6.0 P1: default --out stays inside cwd (never ~/Downloads) and bad ZIPs exit cleanly with rc=2."""
+        import subprocess
+        from pixozy_zip_io import write_pixozy_zip
+
+        diag_script = str(SKILL_ROOT / "scripts/diagnose_and_fix_pixozy_zip.py")
+        loc_script = str(SKILL_ROOT / "scripts/localize_pixozy_zip.py")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            dl_dir = t / "fake_downloads"
+            work_dir = t / "fake_workspace"
+            dl_dir.mkdir()
+            work_dir.mkdir()
+
+            sample_zip = dl_dir / "sample.zip"
+            write_pixozy_zip(
+                [("uploads/custom/export/info.txt", json.dumps({"name": "Mug", "width": 800, "high": 800, "templates": [{"id": 1, "layers": []}]}).encode())],
+                sample_zip,
+                encrypt_password="123456",
+            )
+            corrupt_zip = dl_dir / "corrupt.zip"
+            corrupt_zip.write_bytes(b"not a zip file")
+
+            # 1. Default --out lands in work_dir (cwd), leaving dl_dir completely untouched!
+            p_ext = subprocess.run([sys.executable, loc_script, "extract", str(sample_zip), "--target-locale", "de"], cwd=work_dir, capture_output=True, text=True)
+            self.assertEqual(p_ext.returncode, 0, p_ext.stderr)
+            self.assertTrue((work_dir / "sample-de-strings.json").is_file())
+            self.assertFalse((dl_dir / "sample-de-strings.json").exists())
+
+            p_fix = subprocess.run([sys.executable, diag_script, str(sample_zip), "--fix"], cwd=work_dir, capture_output=True, text=True)
+            self.assertIn(p_fix.returncode, (0, 1), p_fix.stderr)
+            self.assertTrue((work_dir / "sample-fixed.zip").is_file())
+            self.assertFalse((dl_dir / "sample-fixed.zip").exists())
+
+            # 2. Missing, corrupt, wrong-password, and self-overwrite return rc=2 with zero raw tracebacks
+            for cmd in (
+                [sys.executable, diag_script, str(dl_dir / "missing.zip"), "--fix"],
+                [sys.executable, diag_script, str(corrupt_zip), "--fix"],
+                [sys.executable, diag_script, str(sample_zip), "--fix", "--password", "wrong"],
+                [sys.executable, diag_script, str(sample_zip), "--fix", "--out", str(sample_zip)],
+                [sys.executable, loc_script, "extract", str(corrupt_zip), "--target-locale", "de"],
+            ):
+                proc = subprocess.run(cmd, cwd=work_dir, capture_output=True, text=True)
+                self.assertEqual(proc.returncode, 2, f"{cmd}: rc={proc.returncode}, stderr={proc.stderr}")
+                self.assertNotIn("Traceback", proc.stderr, proc.stderr)
+
+            # 3. --json error payload remains valid JSON when --fix fails
+            p_json = subprocess.run([sys.executable, diag_script, str(corrupt_zip), "--fix", "--json"], cwd=work_dir, capture_output=True, text=True)
+            self.assertEqual(p_json.returncode, 2)
+            parsed = json.loads(p_json.stdout)
+            self.assertIn("fix_error", parsed)
+
+    def test_v260_deep_nested_clipart_tree_cycle_safe_and_pixozy_name(self):
+        """Regression for v2.6.0 P2: 3+ level nested clipartGroup trees (with cycle guard) and pixozy.name localize cleanly."""
+        from localize_pixozy_zip import apply_translations_to_doc, extract_translatable_strings_from_doc
+
+        doc = {
+            "type": "pixozy_artwork_template_export",
+            "version": 1,
+            "artwork": {
+                "id": "a1", "name": "Art Name", "width": 1000, "high": 1000,
+                "clipart_categories": [
+                    {"id": 100, "pid": 0, "name": "Root Characters", "list": []},
+                    {"id": 101, "pid": 100, "name": "Women", "list": [{"id": 1, "name": "Woman 1"}]},
+                    {"id": 102, "pid": 101, "name": "Summer Dresses", "list": [{"id": 2, "name": "Red Dress"}]},
+                    {"id": 103, "pid": 102, "name": "Floral Print", "list": [{"id": 3, "name": "Rose Dress"}]},
+                    # Deliberate parent cycle to verify termination without infinite loop
+                    {"id": 104, "pid": 105, "name": "Cycle A", "list": []},
+                    {"id": 105, "pid": 104, "name": "Cycle B", "list": []},
+                ],
+                "templates": [{
+                    "id": 1, "tid": 1, "name": "Default",
+                    "layers": [{
+                        "id": 10, "index_layer": 1, "visible": True, "title": "Choose Character", "type": "image",
+                        "tools": {"type": "image", "left": 0, "top": 0, "width": 1000, "height": 1000},
+                        "property": {
+                            "individuation_image": {"option": 2, "title": "Choose Character"},
+                            "clipartGroup": {"title": "Choose Character", "group": {"valueCategoryId": 100}},
+                        },
+                    }],
+                }],
+            },
+            "pixozy": {"id": "a1", "name": "Pixozy Wrapper Name", "schema": {"version": 1, "name": "Schema Name", "layers": []}},
+        }
+        ext = extract_translatable_strings_from_doc(doc, "de")
+        srcs = {e["source"] for e in ext["entries"]}
+        for expected_str in ("Summer Dresses", "Red Dress", "Floral Print", "Rose Dress", "Pixozy Wrapper Name"):
+            self.assertIn(expected_str, srcs, f"Missing {expected_str!r} in extracted entries")
+        self.assertNotIn("Cycle A", srcs)
+
+        applied, stats = apply_translations_to_doc(
+            doc,
+            {
+                "Summer Dresses": "Sommerkleider",
+                "Red Dress": "Rotes Kleid",
+                "Floral Print": "Blumenmuster",
+                "Rose Dress": "Rosenkleid",
+                "Pixozy Wrapper Name": "Pixozy Modellname",
+            },
+        )
+        cats_by_id = {c["id"]: c for c in applied["artwork"]["clipart_categories"]}
+        self.assertEqual(cats_by_id[102]["name"], "Sommerkleider")
+        self.assertEqual(cats_by_id[102]["list"][0]["name"], "Rotes Kleid")
+        self.assertEqual(cats_by_id[103]["name"], "Blumenmuster")
+        self.assertEqual(cats_by_id[103]["list"][0]["name"], "Rosenkleid")
+        self.assertEqual(applied["pixozy"]["name"], "Pixozy Modellname")
+        self.assertGreaterEqual(stats["fields_updated"], 5)
+
+    def test_v260_autonomous_batch_protocol_and_phase4_order(self):
+        """Regression for v2.6.0: autonomous completion & 10-product batch protocol + Phase 4 fix-before-localize ordering."""
+        repo_root = Path(__file__).resolve().parents[1]
+        launch_dir = repo_root / "skills/pixozy-storefront-launch-qa"
+        launch_skill = (launch_dir / "SKILL.md").read_text(encoding="utf-8")
+        ref06_path = launch_dir / "references/06-autonomous-completion-and-checkpoint.md"
+        self.assertTrue(ref06_path.is_file(), "Missing 06-autonomous-completion-and-checkpoint.md")
+        ref06 = ref06_path.read_text(encoding="utf-8")
+
+        for needle in (
+            "COMPLETED",
+            "BLOCKED_WITH_CHECKPOINT",
+            "./.pixozy-launch-state.json",
+            "./batch-products-import.csv",
+            "evaluate_script",
+            "codex exec",
+        ):
+            self.assertIn(needle, ref06, f"Missing '{needle}' in 06-autonomous-completion-and-checkpoint.md")
+
+        # Verify Phase 4 runs diagnose_and_fix_pixozy_zip.py BEFORE localize_pixozy_zip.py
+        phase4 = launch_skill[launch_skill.index("### Phase 4:"):launch_skill.index("### Phase 5:")]
+        self.assertLess(
+            phase4.index("diagnose_and_fix_pixozy_zip.py"),
+            phase4.index("localize_pixozy_zip.py"),
+            "Phase 4 must run diagnose_and_fix_pixozy_zip.py before localize_pixozy_zip.py",
+        )
 
 
 if __name__ == "__main__":

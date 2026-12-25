@@ -2,6 +2,22 @@
 
 All notable changes to `pixozy-skills` will be documented in this file.
 
+## [2.6.0] - 2026-12-25
+
+### Added
+- **Goal-Driven Autonomous Completion, 10+ Product Batch Pipeline & Checkpoint Resume (`skills/pixozy-storefront-launch-qa/references/06-autonomous-completion-and-checkpoint.md` & `SKILL.md`)**:
+  - **Two Valid End States Only (`COMPLETED` vs `BLOCKED_WITH_CHECKPOINT`)**: Prohibits mid-pipeline handoffs and self-throttling stops (such as pausing at product 4 of 10 to ask whether to continue), enforcing a strict 5-blocker stop whitelist (auth/CAPTCHA, missing store URL or unapproved publish/delete/payment, unrecoverable account/plugin/5xx error, bounded retry/repair cap exhausted, user cancel) with automatic closed-loop QA repair (max 2 rounds).
+  - **High-Throughput 10+ Product Batch Pipeline**: Switches `>= 2` product launches to slim JS DOM extraction (avoiding 50 KB full DOM trees), **single merged multi-product CSV** upload (1 import instead of 10), 1-shot batch ZIP fix/localization, and silent per-item Track 2 bind → QA → auto-close queue with **per-item failure isolation**.
+  - **Unified Workspace Checkpoint (`./.pixozy-launch-state.json`) & Codex CLI Auto-Resume**: Merges batch queue progress, idempotent handle/artwork/campaign IDs, and Chrome `tab_ledger` into one workspace-local state file (zero outside-workspace prompts; auto-deleted upon batch completion) plus a Codex CLI auto-resume loop template.
+
+### Fixed (v2.5.0 Deep Code Review & Adversarial Stress Self-Test)
+- **Preserve Multi-Line `Body (HTML)` Newlines in CSV Validator (`skills/pixozy-storefront-launch-qa/scripts/validate_store_csv.py`)**: Replaced `csv.DictReader(text.splitlines())` with `csv.DictReader(io.StringIO(text, newline=""))` so multi-line quoted HTML descriptions preserve word boundaries (fixing false negatives on leaked competitor brand names and untranslated English phrases split across lines).
+- **Detect Non-Contiguous / Interleaved `Handle` Rows in Batch CSVs (`validate_store_csv.py`)**: Flags interleaved product handles (`prod-1 → prod-2 → prod-1`) as `[ERROR]` before Shopify/Shoplazza/Shopline import splits or rejects them.
+- **Workspace-Local Default `--out` Paths for Codex Sandbox (`diagnose_and_fix_pixozy_zip.py`, `localize_pixozy_zip.py`)**: Changed default `--out` targets from `<input_dir>/...` (which wrote outside the workspace into `~/Downloads/` and triggered Codex permission prompts) to `Path.cwd() / ...`.
+- **Graceful Exit on Corrupt/Missing/Bad-Password/Self-Overwrite ZIPs (`diagnose_and_fix_pixozy_zip.py`, `localize_pixozy_zip.py`)**: Wrapped ZIP opening/fixing in structured error handling returning clean stderr/JSON errors and `exit 2` instead of crashing batch loops with raw Python tracebacks.
+- **Arbitrary-Depth Nested `clipartGroup` Tree Expansion & `pixozy.name` Extraction (`localize_pixozy_zip.py`)**: Replaced single-level parent-child expansion with cycle-safe iterative `_expand_clipart_category_ids()` across both `extract` and `apply` so 3+ level nested clipart categories and choices are fully localized, and added `pixozy.name` extraction.
+- **Phase 4 Fix-Before-Localize Order (`skills/pixozy-storefront-launch-qa/SKILL.md`)**: Reordered Phase 4 to run `diagnose_and_fix_pixozy_zip.py --fix` before `localize_pixozy_zip.py` so leaked hidden controls (`Template`) are hidden before translation.
+
 ## [2.5.0] - 2026-12-25
 
 ### Added
