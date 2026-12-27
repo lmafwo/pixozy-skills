@@ -20,9 +20,20 @@ This protocol enforces **zero new Chrome windows**, **strict URL deduplication &
 2. **Iron Rule — Never Auto-Close Baseline Tabs**: NEVER close any tab that was already open before the task began (e.g., the merchant's Google Sheets product tracker, unrelated admin tabs, or chat windows).
    - If a pre-existing baseline tab already matches the target reference URL or store admin, **reuse it in-place** without opening a duplicate, and leave it intact at task end.
    - If `list_pages` reveals a large pre-existing backlog of duplicate historical tabs (e.g., 15+ old Duckbe/store tabs opened before this session), do **NOT** close them unilaterally — briefly inform the merchant and only clean them up if the merchant explicitly confirms.
-3. **Unified Checkpoint Persistence (`./.pixozy-launch-state.json`)**:
-   - For single-product launches, keep a concise 3-line `Tab Ledger` at the top of your Phase 1 Visual Ledger (`baseline_count`, `anchors`, `task_owned_temp_urls`).
-   - For multi-product batches (`>= 2` products), persist `baseline_tabs` and `task_owned_tabs` inside the unified workspace-local checkpoint **`./.pixozy-launch-state.json`** (`tab_ledger` field — see [`06-autonomous-completion-and-checkpoint.md`](./06-autonomous-completion-and-checkpoint.md)) so context compaction never causes the agent to forget which tabs it created vs which tabs belong to the user (stays inside the current working directory — zero outside-workspace permission prompts!). Remove `./.pixozy-launch-state.json` once the entire batch finishes and closes cleanly (keep only if paused on a hard blocker for `"继续"` resume).
+3. **Executable SQLite Tab Ledger Persistence (`scripts/launch_batch.py tabs` → `./.pixozy-launch.db`)**:
+   - For single-product launches, keep a concise 3-line `Tab Ledger` at the top of your Phase 1 Visual Ledger (`baseline_count`, `anchors`, `task_owned_temp_urls`), or track directly via `scripts/launch_batch.py`.
+   - For multi-product batches (`>= 2` products), persist `baseline` and `open` task tabs inside workspace-local **`./.pixozy-launch.db`** via `scripts/launch_batch.py tabs`:
+     ```bash
+     # 1. Record user's pre-existing tabs (protected forever — ERR_BASELINE_TAB if close attempted)
+     python3 scripts/launch_batch.py tabs baseline tab-0 --url "https://docs.google.com/..." --title "选品表"
+     # 2. Register task-owned tab (auto-enforces tracking-stripped URL dedup & 2+2 slot caps!)
+     python3 scripts/launch_batch.py tabs open tab-2 --slot ref --url "https://www.duckbe.com/products/foo" --item foo
+     # 3. Mark closed after fresh list_pages verification (required before `mark <slug> completed`!)
+     python3 scripts/launch_batch.py tabs close tab-2
+     # 4. Inspect open tabs and generate exact 1-line Chinese cleanup receipt
+     python3 scripts/launch_batch.py tabs list
+     ```
+   - Context compaction or session interrupts can never erase tab ownership, and `launch_batch.py` rejects `mark <slug> completed` (`ERR_TEMP_TABS_OPEN`) if any task-owned `ref`/`preview`/`popup` tab for that product was forgotten! Run `launch_batch.py finish` once the batch completes to delete `./.pixozy-launch.db` cleanly.
 
 ---
 

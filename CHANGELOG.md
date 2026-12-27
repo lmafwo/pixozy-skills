@@ -2,6 +2,16 @@
 
 All notable changes to `pixozy-skills` will be documented in this file.
 
+## [2.7.0] - 2026-12-27
+
+### Added
+- **Zero-Dependency SQLite Single-Writer Batch Launch Ledger (`skills/pixozy-storefront-launch-qa/scripts/launch_batch.py`)**:
+  - **Atomic Write-Intent Locks (`BEGIN IMMEDIATE`)**: Prevents duplicate merged CSV uploads (`csv intent` / `done`), duplicate Pixozy Artwork imports (`artwork_importing` → resume `lookup_artwork`), and duplicate Campaign creations (`campaign_creating` → resume `lookup_campaign`) across retries, disconnects, or concurrent processes, while rejecting duplicate `handle` / `store_product_id` / `pixozy_artwork_id` / `pixozy_campaign_id` assignments (`ERR_DUPLICATE_ID`).
+  - **2-Strike Path Switch & 3rd-Strike Automatic Backfill**: `mark <slug> stuck --reason ...` transitions `1st → retry`, `2nd → switch`, and `3rd → blocked` (resetting batch progress so the fresh backfill candidate never starts `stale: true`) and immediately advances `next` to the next queued candidate (e.g. 12 candidates with 2 blocked auto-completing `10/10`); `qa_failed` caps closed-loop repair at 2 rounds before isolating the item and continuing; `add` appends extra backfill URLs on `refill` with tracking-param URL deduplication.
+  - **Code-Enforced Chrome `2 Anchor + 2 Temp Slot` Tab Ledger (`tabs baseline/open/close/list`)**: Persists user baseline tabs (`ERR_BASELINE_TAB` protection), enforces tracking-param-stripped URL deduplication (`ERR_DUPLICATE_TAB_URL`) and `1 store_admin + 1 pixozy_admin + 1 ref + 1 preview` caps (`ERR_TAB_SLOT_FULL`), blocks `mark <slug> completed` and `finish` while any task-owned temp/popup tab remains open (`ERR_TEMP_TABS_OPEN`), and auto-generates the exact 1-line Chinese cleanup receipt.
+  - **Audit Trail, Structured Error Codes & Auto-Cleanup**: Appends every state transition to an `events` SQLite table, emits structured non-sensitive stderr error codes, outputs full delivery summaries via `report`, and cleans up workspace-local `./.pixozy-launch.db` via `finish`.
+- **Updated Launch Protocol Docs**: Upgraded `skills/pixozy-storefront-launch-qa/SKILL.md`, `references/05-chrome-tab-lifecycle-and-memory.md`, `references/06-autonomous-completion-and-checkpoint.md`, `README.md`, and dual-skill `VERSION` to `2.7.0`.
+
 ## [2.6.2] - 2026-12-25
 
 ### Fixed (`aiPreview` + `canvasImage` Contract Parity & Prompt `{Token}` Localization Sync)

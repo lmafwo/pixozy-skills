@@ -1,7 +1,7 @@
 ---
 name: pixozy-storefront-launch-qa
 metadata:
-  version: "2.6.2"
+  version: "2.7.0"
   repository: "https://github.com/lmafwo/pixozy-skills"
 description: >-
   Goal-driven end-to-end POD product launch (single or 10+ product batch with
@@ -19,7 +19,7 @@ description: >-
   showing, or undersized picture-in-picture preview).
 ---
 
-# Pixozy Storefront Launch & Visual QA (`v2.6.2`)
+# Pixozy Storefront Launch & Visual QA (`v2.7.0`)
 
 Launch personalized POD products from a **reference product URL** to a **verified live storefront** across **Shopify, Shoplazza (店匠), and Shopline** — pairing seamlessly with **`pixozy-pod-model-builder`** and the **Pixozy Tools** Chrome extension.
 
@@ -29,7 +29,7 @@ Launch personalized POD products from a **reference product URL** to a **verifie
 > 3. **Keep Scraped Prices As-Is (价格按抓取原值，不做汇率换算)**: NEVER convert currencies, NEVER look up FX rates, and NEVER pause to ask about exchange rates! Take the exact scraped numeric price from the reference page, strip currency symbols (`$`/`€`/`£`), format with ASCII decimal dot (`29.99`, NEVER `29,99`), set `Published = FALSE` (Draft), and proceed directly without stalling.
 > 4. **Goal-Driven Autonomous Completion — NEVER Stop Halfway (以终态完成为目标，严禁半途交差)**:
 >    - Drive straight through **Phase 1 → Phase 5.5** without pausing between phases or stopping at item 4 of a 10-product batch to ask *"should I continue the remaining 6?"*. Apply routine defaults directly (`Published = FALSE`, scraped prices, auto `--fix`, localized copy/SKU/Campaign title).
->    - **ONLY 5 valid stop conditions**: (1) login/2FA/CAPTCHA, (2) missing store URL or unapproved publish/delete/payment, (3) unrecoverable account/plugin/5xx failure, (4) same step failed after 3 distinct retries OR Phase 5 QA failed after 2 closed-loop repair rounds, (5) user cancels. Wait cleanly through async imports/exports, auto-repair validator & QA defects, isolate per-item failures in batches so remaining items still finish, and persist progress to `./.pixozy-launch-state.json` (idempotent `"继续"` resume; auto-deleted once `COMPLETED`). Full protocol: [`references/06-autonomous-completion-and-checkpoint.md`](./references/06-autonomous-completion-and-checkpoint.md).
+>    - **ONLY 5 valid stop conditions**: (1) login/2FA/CAPTCHA, (2) missing store URL or unapproved publish/delete/payment, (3) unrecoverable account/plugin/5xx failure, (4) same step failed after 3 distinct retries (`retry` → `switch` → auto-`blocked` & backfill!) OR Phase 5 QA failed after 2 closed-loop repair rounds, (5) user cancels. Wait cleanly through async imports/exports, auto-repair validator & QA defects, isolate per-item failures in batches so remaining items still finish, and persist progress + write-intent locks + Chrome `tab_ledger` via the **zero-dependency SQLite ledger `scripts/launch_batch.py`** (`./.pixozy-launch.db`, auto-deleted via `finish` once `COMPLETED`). Full protocol: [`references/06-autonomous-completion-and-checkpoint.md`](./references/06-autonomous-completion-and-checkpoint.md).
 > 5. **Single-Window Chrome Tab Budget & Auto-Close (零新窗口、防重复开页、验完必关)**: Use ONLY native browser-tool calls (`list_pages` / `select_page` / `navigate` / `close_page` — NEVER AppleScript `osascript`, NEVER `open -a "Google Chrome"`, NEVER extra Playwright launches!). Follow the strict **`2 Anchor + 2 Temp Slot`** lifecycle below so Chrome RAM stays low and zero temporary product tabs remain after QA passes.
 > 6. **10+ Product Batch Optimization (多品提效，单轮扛完 10 品)**: For `>= 2` products, harvest all reference URLs via **slim JS extraction** (never flood context with 50 KB full DOM trees!) while exporting Tools ZIPs on the single `REF_TAB` → merge ALL products into **ONE** contiguous `./batch-products-import.csv` (1 validation + 1 store upload instead of 10!) → batch-fix/localize all ZIPs in 1 shell pass → run Track 2 Campaign + QA + auto-close silently through `1..N`.
 
@@ -39,7 +39,7 @@ Launch personalized POD products from a **reference product URL** to a **verifie
 
 Full rules & host MCP/Memory Saver setup: [`references/05-chrome-tab-lifecycle-and-memory.md`](./references/05-chrome-tab-lifecycle-and-memory.md). Every browser step MUST obey these 6 iron rules:
 
-1. **Snapshot Baseline First**: Before opening any URL, run `list_pages` and record all pre-existing tabs as `baseline_tabs` (read-only whitelist — **NEVER auto-close user baseline tabs**; for batches of `>= 2` products, persist `tab_ledger` inside unified workspace-local `./.pixozy-launch-state.json` to survive context compaction).
+1. **Snapshot Baseline First**: Before opening any URL, run `list_pages` and record all pre-existing tabs into `scripts/launch_batch.py tabs baseline <tab_id> --url <url>` (read-only whitelist — **NEVER auto-close user baseline tabs**; persisted in workspace-local `./.pixozy-launch.db` to survive context compaction & session interrupts).
 2. **`2 Anchor + 2 Temp Slot` Cap (并发封顶)**:
    - **Anchors (≤ 2, reuse in-place, never duplicate, keep at end)**: `STORE_ADMIN_TAB` (matched strictly by store host/handle — never cross-store!) + `PIXOZY_ADMIN_TAB` (`app.getpixozy.com` matched by `platform`/store; merged into `STORE_ADMIN_TAB` on Shopify embedded iframe). Confirm saved state before navigating in-place.
    - **Temp Slots (≤ 2, auto-close when done)**: `REF_TAB` (max 1 competitor URL) + `PREVIEW_TAB` (max 1 live storefront preview). When switching to a different product, swap **1-for-1** (close old temp tab → open next) to free heavy Canvas/SPA renderer memory!
@@ -79,7 +79,7 @@ Read:
 - Export compatibility report, Size×Color×Length matrix QA & 4-stage bug triage: [`references/03-export-compatibility-and-bug-triage.md`](./references/03-export-compatibility-and-bug-triage.md)
 - Cross-language & minor-language localization (`EN → DE / FR / ES / IT / PT / NL / PL / JA / KO / AR / HE`): [`references/04-multilingual-localization-guide.md`](./references/04-multilingual-localization-guide.md)
 - Single-window Chrome tab lifecycle, `2+2` slot reuse, anti-index-drift guards & auto-cleanup: [`references/05-chrome-tab-lifecycle-and-memory.md`](./references/05-chrome-tab-lifecycle-and-memory.md)
-- Goal-driven autonomous completion, 10+ product batch pipeline & `./.pixozy-launch-state.json` checkpoint resume: [`references/06-autonomous-completion-and-checkpoint.md`](./references/06-autonomous-completion-and-checkpoint.md)
+- Goal-driven autonomous completion, 10+ product batch pipeline & SQLite `./.pixozy-launch.db` (`scripts/launch_batch.py`) checkpoint resume: [`references/06-autonomous-completion-and-checkpoint.md`](./references/06-autonomous-completion-and-checkpoint.md)
 
 ---
 
@@ -164,8 +164,8 @@ Compare the **original reference product URL** and **your live storefront previe
 | 6 | **Production Output Purity** | Pixozy Admin `生产稿` tab outputs pure print/embroidery artwork with zero background mockup or preview-only sheen, and matches each size variant's physical dimensions (plus front/back for double-sided items). |
 
 #### Phase 5.5: Mandatory Post-QA Chrome Tab Auto-Cleanup (验收通过即关临时标签)
-- **All 6 Gates PASSED (`预览检查无问题`)**: Call a fresh `list_pages`, verify each target URL/title is `task_owned` (NEVER in `baseline_tabs`) and `total_tabs >= 2`, then **`close_page` BOTH `REF_TAB` AND `PREVIEW_TAB` plus ALL task-owned popups** (leaving `0` temporary product tabs open; put the clickable storefront preview URL in your text summary). For multi-product batches, run this cleanup after **every single completed product**, update `./.pixozy-launch-state.json`, and continue straight to the next product until `N/N` finish (deleting `./.pixozy-launch-state.json` once the entire batch is `COMPLETED`).
-- **QA FAILED or Task BLOCKED**: First attempt up to **2 closed-loop repair rounds** for fixable defects (gallery order, print area, model z-order/border). Only if still failing or hitting a hard blocker: save checkpoint to `./.pixozy-launch-state.json`, close unneeded temporary/retry tabs, keep ONLY the single failing `PREVIEW_TAB` (or blocking login/error tab) open (in a batch, isolate the failed item and continue remaining products!).
+- **All 6 Gates PASSED (`预览检查无问题`)**: Call a fresh `list_pages`, verify each target URL/title is `task_owned` (NEVER in `baseline_tabs`) and `total_tabs >= 2`, then **`close_page` BOTH `REF_TAB` AND `PREVIEW_TAB` plus ALL task-owned popups** and run `launch_batch.py tabs close <id>` before `launch_batch.py mark <slug> completed` (the SQLite ledger refuses `completed` while any task-owned temp tab for that item is still open!). Put the clickable storefront preview URL in your text summary. For multi-product batches, run this cleanup after **every single completed product**, continue straight to the next product until `target/target` finish, and run `launch_batch.py finish` to emit the final report and delete `./.pixozy-launch.db`.
+- **QA FAILED or Task BLOCKED**: First attempt up to **2 closed-loop repair rounds** (`launch_batch.py mark <slug> qa_failed --reason <desc>`) for fixable defects (gallery order, print area, model z-order/border). On the 3rd failure (or item-specific blocker), `launch_batch.py` automatically marks ONLY that item `blocked` and advances `next` to the next backfill candidate! Only on a global blocker (login/CAPTCHA) run `launch_batch.py global-block --reason <desc>`, close unneeded temp/retry tabs, and keep ONLY the single blocking tab open.
 - **Cleanup Receipt (Required in Final Report)**: Always include:
   `Chrome 标签清理：本次新建/弹出 X 个临时标签，已自动关闭 Y 个（含竞品页与已通过验收的成品预览页），保留 Z 个（零误关原有标签）。`
 
@@ -182,6 +182,7 @@ Compare the **original reference product URL** and **your live storefront previe
 | [`references/03-export-compatibility-and-bug-triage.md`](./references/03-export-compatibility-and-bug-triage.md) | Export Compatibility Risk Gate, 3×3×4 Size×Color×Length Matrix QA, complex nested/character-slot & couple-set checklists, 4-stage attribution triage, and privacy-redacted Bug Report template |
 | [`references/04-multilingual-localization-guide.md`](./references/04-multilingual-localization-guide.md) | Cross-language & minor-language launch playbook (`EN → DE/FR/ES/IT/PT/NL/PL/JA/KO/AR/HE`), Pixozy 14-language storefront packs, safe-vs-forbidden JSON translation table, bundled font diacritic checks, and metric/price rules |
 | [`references/05-chrome-tab-lifecycle-and-memory.md`](./references/05-chrome-tab-lifecycle-and-memory.md) | Single-window Chrome tab lifecycle, `2 Anchor + 2 Temp` slot reuse, tracking-param-only URL normalization, anti-index-drift & `.crdownload` guards, auto-close `REF_TAB` + `PREVIEW_TAB` on QA pass, and host Codex MCP / Chrome Memory Saver setup |
-| [`references/06-autonomous-completion-and-checkpoint.md`](./references/06-autonomous-completion-and-checkpoint.md) | Goal-driven autonomous completion (`COMPLETED` vs `BLOCKED_WITH_CHECKPOINT`), 5-blocker stop whitelist, 10+ product batch pipeline (single merged CSV + slim JS extraction + 1-shot ZIP batch), per-item failure isolation, unified `./.pixozy-launch-state.json` idempotent resume & Codex CLI auto-resume loop |
+| [`references/06-autonomous-completion-and-checkpoint.md`](./references/06-autonomous-completion-and-checkpoint.md) | Goal-driven autonomous completion (`COMPLETED` vs `BLOCKED_WITH_CHECKPOINT`), 5-blocker stop whitelist, 10+ product batch pipeline (single merged CSV + slim JS extraction + 1-shot ZIP batch), per-item failure isolation, SQLite batch ledger (`scripts/launch_batch.py`) & Codex CLI auto-resume loop |
+| [`scripts/launch_batch.py`](./scripts/launch_batch.py) | Zero-dependency SQLite single-writer batch state machine (`./.pixozy-launch.db`): atomic `BEGIN IMMEDIATE` write-intent locks (CSV/Artwork/Campaign), 2-strike `retry→switch` & 3rd-strike auto-backfill, persisted Chrome `2+2` tab ledger + URL dedup + baseline guard, `report` & `finish` cleanup |
 | [`scripts/validate_store_csv.py`](./scripts/validate_store_csv.py) | Zero-dependency CSV pre-flight validator (hero image Position 1 guard, blank-base leak detection, gallery sequence, variants/pricing, `--target-locale` translation/metric/comma-decimal checks, competitor leak scan, optional `--check-images`) |
 | `../pixozy-pod-model-builder/` | Companion skill for building, diagnosing, and auto-fixing Pixozy customization model ZIPs |

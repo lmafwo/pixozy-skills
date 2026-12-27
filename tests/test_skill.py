@@ -756,7 +756,7 @@ class TestPixozySkillScripts(unittest.TestCase):
         sys.path.insert(0, str(launch_scripts))
         from validate_store_csv import read_skill_version as launch_ver, validate_store_csv
 
-        self.assertEqual(launch_ver(), "2.6.2")
+        self.assertEqual(launch_ver(), "2.7.0")
 
         with tempfile.TemporaryDirectory() as tmp:
             t = Path(tmp)
@@ -2170,7 +2170,7 @@ class TestPixozySkillScripts(unittest.TestCase):
         launch_dir = repo_root / "skills/pixozy-storefront-launch-qa"
 
         # 1. Version parity across VERSION files, SKILL.md frontmatter/headings, README & CHANGELOG
-        expected = "2.6.2"
+        expected = "2.7.0"
         self.assertEqual((builder_dir / "VERSION").read_text(encoding="utf-8").strip(), expected)
         self.assertEqual((launch_dir / "VERSION").read_text(encoding="utf-8").strip(), expected)
         builder_skill = (builder_dir / "SKILL.md").read_text(encoding="utf-8")
@@ -2205,7 +2205,7 @@ class TestPixozySkillScripts(unittest.TestCase):
             "platform",
             "total_tabs >= 2",
             ".crdownload",
-            "./.pixozy-launch-state.json",
+            "./.pixozy-launch.db",
             "osascript",
             "预览检查无问题",
             "Chrome 标签清理：",
@@ -2390,7 +2390,8 @@ class TestPixozySkillScripts(unittest.TestCase):
         for needle in (
             "COMPLETED",
             "BLOCKED_WITH_CHECKPOINT",
-            "./.pixozy-launch-state.json",
+            "./.pixozy-launch.db",
+            "scripts/launch_batch.py",
             "./batch-products-import.csv",
             "evaluate_script",
             "codex exec",
@@ -3152,6 +3153,136 @@ class TestPixozySkillScripts(unittest.TestCase):
             self.assertEqual(ec, [], ec)
             self.assertFalse(any("untranslated English" in w for w in wc), wc)
             self.assertFalse(any("previewShow=false" in w for w in wc), wc)
+
+    def test_v270_sqlite_launch_batch_ledger_backfill_locks_and_tabs(self):
+        """Regression for v2.7.0: SQLite single-writer launch_batch.py 12->10 backfill, write-intent locks, 2-strike switch, stale reset, and Chrome 2+2 tab guard."""
+        import sqlite3
+        import subprocess
+        import time
+
+        script = Path(__file__).resolve().parents[1] / "skills/pixozy-storefront-launch-qa/scripts/launch_batch.py"
+        self.assertTrue(script.is_file())
+
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            db = t / ".pixozy-launch.db"
+
+            def run_cmd(*args, expect_err=None):
+                proc = subprocess.run(
+                    [sys.executable, str(script), "--db", str(db), *args],
+                    cwd=t,
+                    capture_output=True,
+                    text=True,
+                )
+                if expect_err:
+                    self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+                    err_obj = json.loads(proc.stderr)
+                    self.assertEqual(err_obj["error"], expect_err, err_obj)
+                    return err_obj
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                return json.loads(proc.stdout)
+
+            # 1. Start with target=10 and 12 candidate URLs (with duplicate tracking params auto-deduped)
+            urls = [f"https://www.duckbe.com/products/pod-sign-{i}?utm_source=fb&st=1" for i in range(1, 13)]
+            urls.append("https://www.duckbe.com/products/pod-sign-1?fbclid=xyz")  # duplicate after tracking strip
+            st = run_cmd("start", "--target", "10", "--store-admin-url", "https://shop.myshopline.com/admin", "--target-locale", "de", *urls)
+            self.assertEqual(st["status"], "continue")
+            self.assertEqual(st["queued_candidates"], 12)
+            self.assertEqual(st["target"], 10)
+            self.assertEqual(st["next"]["slug"], "pod-sign-1")
+
+            # Cannot re-run start on existing ledger
+            run_cmd("start", "--target", "5", urls[0], expect_err="ERR_LEDGER_EXISTS")
+
+            # 2. Chrome tab ledger: baseline protection, URL dedup (tracking params stripped, business params kept), 2+2 slot caps
+            run_cmd("tabs", "baseline", "tab-0", "--url", "https://docs.google.com/spreadsheets/d/1", "--title", "Tracker")
+            run_cmd("tabs", "close", "tab-0", expect_err="ERR_BASELINE_TAB")
+            run_cmd("tabs", "open", "tab-0", "--slot", "ref", "--url", "https://www.duckbe.com/products/pod-sign-1", expect_err="ERR_BASELINE_TAB")
+            run_cmd("tabs", "open", "tab-1", "--slot", "store_admin", "--url", "https://shop.myshopline.com/admin")
+            run_cmd("tabs", "open", "tab-2", "--slot", "pixozy_admin", "--url", "https://app.getpixozy.com/app/admin-ui?adminUiPath=artworks&platform=shopline")
+            # Duplicate tracking-stripped URL rejected
+            run_cmd("tabs", "open", "tab-3", "--slot", "ref", "--url", "https://www.duckbe.com/products/pod-sign-1?utm_medium=cpc", "--item", "pod-sign-1")
+            run_cmd("tabs", "open", "tab-4", "--slot", "preview", "--url", "https://www.duckbe.com/products/pod-sign-1?gclid=99", "--item", "pod-sign-1", expect_err="ERR_DUPLICATE_TAB_URL")
+            # Second ref tab blocked by 1-slot cap until tab-3 closes
+            run_cmd("tabs", "open", "tab-4", "--slot", "ref", "--url", "https://www.duckbe.com/products/pod-sign-2", "--item", "pod-sign-2", expect_err="ERR_TAB_SLOT_FULL")
+            # Distinct route params (adminUiPath) are NOT treated as duplicate
+            run_cmd("tabs", "open", "tab-5", "--slot", "preview", "--url", "https://shop.example.com/products/pod-sign-1?variant=111", "--item", "pod-sign-1")
+
+            # 3. Concurrent CSV upload write-intent lock (only 1 of 2 racing processes succeeds!)
+            csv_cmd = [sys.executable, str(script), "--db", str(db), "csv", "intent", "--csv", "./batch-products-import.csv"]
+            procs = [subprocess.Popen(csv_cmd, cwd=t, stdout=subprocess.PIPE, stderr=subprocess.PIPE) for _ in range(2)]
+            for p in procs:
+                p.communicate(timeout=10)
+            self.assertCountEqual([p.returncode for p in procs], [0, 2])
+            run_cmd("csv", "done")
+
+            # 4. 2-strike retry/switch -> 3rd-strike auto-defer on pod-sign-1 (with stale timer reset for backfill!)
+            with sqlite3.connect(db) as conn:
+                raw_st = json.loads(conn.execute("SELECT data FROM ledger WHERE id=1").fetchone()[0])
+                raw_st["progress"] = time.time() - 600
+                conn.execute("UPDATE ledger SET data=? WHERE id=1", (json.dumps(raw_st),))
+                conn.commit()
+            s1 = run_cmd("mark", "pod-sign-1", "stuck", "--reason", "export_timeout")
+            self.assertEqual(s1["next"]["action"], "retry")
+            s2 = run_cmd("mark", "pod-sign-1", "stuck", "--reason", "export_timeout")
+            self.assertEqual(s2["next"]["action"], "switch")
+            s3 = run_cmd("mark", "pod-sign-1", "stuck", "--reason", "export_timeout")
+            self.assertIn("pod-sign-1", s3["blocked"])
+            self.assertEqual(s3["next"]["slug"], "pod-sign-2")
+            self.assertFalse(s3["next"]["stale"])
+            run_cmd("tabs", "close", "tab-3")
+            run_cmd("tabs", "close", "tab-5")
+
+            # 5. QA failure cap (2 repair rounds -> 3rd failure isolates pod-sign-2 into blocked and backfills!)
+            run_cmd("mark", "pod-sign-2", "zip_ready", "--handle", "sign-2", "--ready-zip", "./s2.zip", "--product-id", "prod-2")
+            run_cmd("mark", "pod-sign-2", "artwork_importing")
+            # Resume sees lookup_artwork and refuses duplicate artwork_importing
+            self.assertEqual(run_cmd("status")["next"]["action"], "lookup_artwork")
+            run_cmd("mark", "pod-sign-2", "artwork_importing", expect_err="ERR_STAGE_MISMATCH")
+            run_cmd("mark", "pod-sign-2", "artwork_saved", "--artwork-id", "art-2")
+            run_cmd("mark", "pod-sign-2", "campaign_creating")
+            self.assertEqual(run_cmd("status")["next"]["action"], "lookup_campaign")
+            run_cmd("mark", "pod-sign-2", "campaign_bound", "--campaign-id", "cmp-2", "--preview-url", "https://shop.example.com/products/sign-2")
+            self.assertEqual(run_cmd("mark", "pod-sign-2", "qa_failed", "--reason", "missing_border")["next"]["action"], "repair_qa")
+            self.assertEqual(run_cmd("mark", "pod-sign-2", "qa_failed", "--reason", "missing_border")["next"]["action"], "repair_qa")
+            s_qa3 = run_cmd("mark", "pod-sign-2", "qa_failed", "--reason", "missing_border")
+            self.assertIn("pod-sign-2", s_qa3["blocked"])
+            self.assertEqual(s_qa3["next"]["slug"], "pod-sign-3")
+
+            # 6. Complete remaining 10 candidates (pod-sign-3 .. pod-sign-12) to hit target 10/10!
+            for idx in range(3, 13):
+                slug = f"pod-sign-{idx}"
+                run_cmd("tabs", "open", f"ref-{idx}", "--slot", "ref", "--url", f"https://www.duckbe.com/products/{slug}", "--item", slug)
+                run_cmd("mark", slug, "harvested", "--handle", f"handle-{idx}", "--raw-zip", f"./raw-{idx}.zip")
+                run_cmd("mark", slug, "zip_ready", "--ready-zip", f"./ready-{idx}.zip", "--product-id", f"prod-{idx}")
+                run_cmd("mark", slug, "artwork_importing")
+                # Duplicate artwork ID from earlier item must be rejected
+                if idx == 3:
+                    run_cmd("mark", slug, "artwork_saved", "--artwork-id", "art-2", expect_err="ERR_DUPLICATE_ID")
+                run_cmd("mark", slug, "artwork_saved", "--artwork-id", f"art-{idx}")
+                run_cmd("mark", slug, "campaign_creating")
+                run_cmd("mark", slug, "campaign_bound", "--campaign-id", f"cmp-{idx}", "--preview-url", f"https://shop.example.com/products/handle-{idx}")
+                run_cmd("tabs", "open", f"prev-{idx}", "--slot", "preview", "--url", f"https://shop.example.com/products/handle-{idx}", "--item", slug)
+                run_cmd("mark", slug, "qa_passed")
+                # Hard cleanup gate: cannot mark completed while temp tabs are open!
+                if idx == 3:
+                    run_cmd("mark", slug, "completed", expect_err="ERR_TEMP_TABS_OPEN")
+                run_cmd("tabs", "close", f"ref-{idx}")
+                run_cmd("tabs", "close", f"prev-{idx}")
+                st = run_cmd("mark", slug, "completed")
+
+            self.assertEqual(st["status"], "completed")
+            self.assertEqual(st["completed_count"], 10)
+            self.assertEqual(len(st["blocked"]), 2)
+            self.assertEqual(st["open_temp_tabs"], [])
+
+            # 7. Report & finish auto-delete DB cleanly
+            rep = run_cmd("report")
+            self.assertIn("Chrome 标签清理：", rep["cleanup_receipt"])
+            self.assertGreater(len(rep["recent_events"]), 10)
+            fin = run_cmd("finish")
+            self.assertTrue(fin["ledger_deleted"])
+            self.assertFalse(db.exists())
 
 
 if __name__ == "__main__":
