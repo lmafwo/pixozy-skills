@@ -756,7 +756,7 @@ class TestPixozySkillScripts(unittest.TestCase):
         sys.path.insert(0, str(launch_scripts))
         from validate_store_csv import read_skill_version as launch_ver, validate_store_csv
 
-        self.assertEqual(launch_ver(), "2.7.0")
+        self.assertEqual(launch_ver(), "2.7.1")
 
         with tempfile.TemporaryDirectory() as tmp:
             t = Path(tmp)
@@ -2170,7 +2170,7 @@ class TestPixozySkillScripts(unittest.TestCase):
         launch_dir = repo_root / "skills/pixozy-storefront-launch-qa"
 
         # 1. Version parity across VERSION files, SKILL.md frontmatter/headings, README & CHANGELOG
-        expected = "2.7.0"
+        expected = "2.7.1"
         self.assertEqual((builder_dir / "VERSION").read_text(encoding="utf-8").strip(), expected)
         self.assertEqual((launch_dir / "VERSION").read_text(encoding="utf-8").strip(), expected)
         builder_skill = (builder_dir / "SKILL.md").read_text(encoding="utf-8")
@@ -2808,6 +2808,7 @@ class TestPixozySkillScripts(unittest.TestCase):
                                 "visible": 1,
                                 "title": "Sample Sign",
                                 "type": "image",
+                                "url": "/uploads/pixozy/metal/ref-sign.png",
                                 "tools": {
                                     "type": "image",
                                     "src": "/uploads/pixozy/metal/ref-sign.png",
@@ -2815,6 +2816,8 @@ class TestPixozySkillScripts(unittest.TestCase):
                                     "top": 120,
                                     "width": 1180,
                                     "height": 1280,
+                                    "scaleX": 1,
+                                    "scaleY": 1,
                                 },
                                 "property": {
                                     "individuation_image": {
@@ -2832,6 +2835,7 @@ class TestPixozySkillScripts(unittest.TestCase):
                                 "visible": 1,
                                 "title": "Wall Backdrop",
                                 "type": "image",
+                                "url": "/uploads/pixozy/metal/bg-wall.png",
                                 "tools": {
                                     "type": "image",
                                     "src": "/uploads/pixozy/metal/bg-wall.png",
@@ -2839,6 +2843,8 @@ class TestPixozySkillScripts(unittest.TestCase):
                                     "top": 0,
                                     "width": 1600,
                                     "height": 1600,
+                                    "scaleX": 1,
+                                    "scaleY": 1,
                                 },
                                 "property": {
                                     "individuation_image": {
@@ -3044,7 +3050,8 @@ class TestPixozySkillScripts(unittest.TestCase):
                             "visible": 1,
                             "title": "Sample Sign",
                             "type": "image",
-                            "tools": {"type": "image", "src": "/uploads/pixozy/metal/ref-sign.png", "left": 210, "top": 120, "width": 1180, "height": 1280},
+                            "url": "/uploads/pixozy/metal/ref-sign.png",
+                            "tools": {"type": "image", "src": "/uploads/pixozy/metal/ref-sign.png", "left": 210, "top": 120, "width": 1180, "height": 1280, "scaleX": 1, "scaleY": 1},
                             "property": {"individuation_image": {"option": 0, "previewShow": True, "renderToCanvas": True}},
                         },
                     ],
@@ -3283,6 +3290,269 @@ class TestPixozySkillScripts(unittest.TestCase):
             fin = run_cmd("finish")
             self.assertTrue(fin["ledger_deleted"])
             self.assertFalse(db.exists())
+
+    def test_v271_admin_image_url_perspective_and_multiimage_contracts(self):
+        """Regression for v2.7.1: Pixozy Admin blank-canvas layer.url/scaleX/scaleY, imagePerspective convexity/crop parity, auto-fix, and multiImage caveat."""
+        from diagnose_and_fix_pixozy_zip import fix_pixozy_zip
+
+        def _base_doc() -> dict:
+            return {
+                "name": "Ferris Wheel 6-Photo Test",
+                "width": 1600,
+                "high": 1600,
+                "style": "PNG-RGB",
+                "status": "normal",
+                "preview_image": "/uploads/pixozy/ferris/cover.png",
+                "font": [],
+                "resource": [],
+                "additional_options": [],
+                "clipart_categories": [],
+                "resourceOther": [
+                    "/uploads/pixozy/ferris/cover.png",
+                    "/uploads/pixozy/ferris/transparent-800x800.png",
+                    "/uploads/pixozy/ferris/bg.png",
+                    "/uploads/pixozy/ferris/sample-1.png",
+                ],
+                "plan_config": {
+                    "title": "Ferris",
+                    "type": 1,
+                    "imported_previews": {
+                        "version": 1,
+                        "images": [
+                            {
+                                "key": "main_preview",
+                                "image_url": "/uploads/pixozy/ferris/transparent-800x800.png",
+                                "width": 800,
+                                "height": 800,
+                                "layers": [
+                                    {
+                                        "type": "print",
+                                        "artwork_ref": "self",
+                                        "visible": True,
+                                        "opacity": 1,
+                                        "rect": {"left": 0, "top": 0, "width": 800, "height": 800, "angle": 0},
+                                    }
+                                ],
+                            }
+                        ],
+                    },
+                },
+                "templates": [
+                    {
+                        "id": 1,
+                        "tid": 1,
+                        "name": "Front",
+                        "layers": [
+                            {
+                                "id": 201,
+                                "layer_id": 201,
+                                "pid": 0,
+                                "type": "image",
+                                "title": "Photo (1/6)",
+                                "index_layer": 2,
+                                "index_preview": 1,
+                                "visible": 1,
+                                "selectable": 1,
+                                "open": 0,
+                                "url": "/uploads/pixozy/ferris/sample-1.png",
+                                "tools": {
+                                    "type": "image",
+                                    "left": 655.6,
+                                    "top": 261.9,
+                                    "width": 266.8,
+                                    "height": 206.4,
+                                    "angle": 0,
+                                    "scaleX": 1,
+                                    "scaleY": 1,
+                                    "opacity": 1,
+                                    "originX": "left",
+                                    "originY": "top",
+                                    "src": "/uploads/pixozy/ferris/sample-1.png",
+                                    "strokeWidth": 0,
+                                    "imagePerspective": {
+                                        "sourceAspectRatio": 1.3333,
+                                        "corners": {
+                                            "tl": {"x": 0.0, "y": 0.03},
+                                            "tr": {"x": 1.0, "y": 0.0},
+                                            "br": {"x": 1.0, "y": 1.0},
+                                            "bl": {"x": 0.0, "y": 1.0},
+                                        },
+                                    },
+                                },
+                                "property": {
+                                    "individuation_image": {
+                                        "option": 3,
+                                        "renderToCanvas": True,
+                                        "renderToMirrorCanvas": True,
+                                        "previewShow": True,
+                                    },
+                                    "imageUpload": {
+                                        "type": 2,
+                                        "title": "Photo (1/6)",
+                                        "requiredOn": True,
+                                        "cropMode": "fixed",
+                                        "cropAspectRatio": 1.3333,
+                                        "initialFit": "cover",
+                                    },
+                                },
+                            },
+                            {
+                                "id": 101,
+                                "layer_id": 101,
+                                "pid": 0,
+                                "type": "image",
+                                "title": "Ferris Background (Preview Only)",
+                                "index_layer": 1,
+                                "index_preview": 2,
+                                "visible": 1,
+                                "selectable": 0,
+                                "open": 0,
+                                "url": "/uploads/pixozy/ferris/bg.png",
+                                "tools": {
+                                    "type": "image",
+                                    "left": 0,
+                                    "top": 0,
+                                    "width": 1600,
+                                    "height": 1600,
+                                    "angle": 0,
+                                    "scaleX": 1,
+                                    "scaleY": 1,
+                                    "opacity": 1,
+                                    "originX": "left",
+                                    "originY": "top",
+                                    "src": "/uploads/pixozy/ferris/bg.png",
+                                    "strokeWidth": 0,
+                                },
+                                "property": {
+                                    "individuation_image": {
+                                        "option": 0,
+                                        "renderToCanvas": False,
+                                        "renderToMirrorCanvas": False,
+                                        "previewShow": True,
+                                    }
+                                },
+                            },
+                        ],
+                    }
+                ],
+            }
+
+        def _pack(tmp_root: Path, slug: str, doc: dict) -> Path:
+            stage = tmp_root / slug
+            info_p = stage / "uploads/custom/export/info.txt"
+            info_p.parent.mkdir(parents=True, exist_ok=True)
+            info_p.write_text(json.dumps(doc), encoding="utf-8")
+            write_transparent_png(stage / "uploads/pixozy/ferris/cover.png", 800, 800)
+            write_transparent_png(stage / "uploads/pixozy/ferris/transparent-800x800.png", 800, 800)
+            write_transparent_png(stage / "uploads/pixozy/ferris/bg.png", 1600, 1600)
+            write_transparent_png(stage / "uploads/pixozy/ferris/sample-1.png", 800, 600)
+            out_z = tmp_root / f"{slug}.zip"
+            pack_zip(stage, out_z)
+            return out_z
+
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+
+            # 1. Clean 3D perspective live-upload model passes with 0 errors, 0 warnings, and detects imagePerspective
+            clean_z = _pack(t, "clean", _base_doc())
+            errs, warns, summary = validate_zip(clean_z)
+            self.assertEqual(errs, [], errs)
+            self.assertEqual(warns, [], warns)
+            self.assertIn("imagePerspective", summary["compatibility"]["detected_components"])
+
+            # 2. Missing top-level layer.url & scaleX/scaleY (blank Admin canvas bug) -> ERROR + WARN -> auto-fix repairs cleanly!
+            blank_doc = _base_doc()
+            for lyr in blank_doc["templates"][0]["layers"]:
+                lyr.pop("url", None)
+                lyr["tools"].pop("scaleX", None)
+                lyr["tools"].pop("scaleY", None)
+            blank_z = _pack(t, "blank", blank_doc)
+            errs, warns, _ = validate_zip(blank_z)
+            self.assertEqual(sum(1 for e in errs if "missing top-level layer.url" in e), 2, errs)
+            self.assertEqual(sum(1 for w in warns if "missing explicit tools.scaleX/scaleY" in w), 2, warns)
+
+            fixed_z = t / "blank-fixed.zip"
+            fixes, _ = fix_pixozy_zip(blank_z, fixed_z)
+            self.assertEqual(len(fixes), 2, fixes)
+            post_errs, post_warns, _ = validate_zip(fixed_z)
+            self.assertEqual(post_errs, [], post_errs)
+            self.assertEqual(post_warns, [], post_warns)
+
+            # 3. Invalid imagePerspective (bowtie/self-intersecting quad + bad sourceAspectRatio + contour conflict + crop mismatch)
+            bad_p = _base_doc()
+            l201 = bad_p["templates"][0]["layers"][0]
+            l201["tools"]["scaleX"] = 0
+            l201["tools"]["imagePerspective"] = {
+                "sourceAspectRatio": -1,
+                "corners": {
+                    "tl": {"x": 0, "y": 0},
+                    "tr": {"x": 1, "y": 1},
+                    "br": {"x": 1, "y": 0},
+                    "bl": {"x": 0, "y": 1},
+                },
+            }
+            l201["tools"]["imageContourBorder"] = {
+                "algorithm": "teeinblue-alpha-v1",
+                "size": 10,
+                "color": "#ffffff",
+                "line": False,
+                "fit": "contain",
+            }
+            errs, _, _ = validate_zip(_pack(t, "bad-persp", bad_p))
+            self.assertTrue(any("tools.scaleX must be a non-zero finite number" in e for e in errs), errs)
+            self.assertTrue(any("sourceAspectRatio" in e for e in errs), errs)
+            self.assertTrue(any("non-degenerate convex quad" in e for e in errs), errs)
+            self.assertTrue(any("cannot be combined with tools.imagePerspective" in e for e in errs), errs)
+
+            # 4. Crop aspect ratio mismatch warning on valid perspective
+            crop_mm = _base_doc()
+            crop_mm["templates"][0]["layers"][0]["property"]["imageUpload"]["cropAspectRatio"] = 2.0
+            errs, warns, _ = validate_zip(_pack(t, "crop-mm", crop_mm))
+            self.assertEqual(errs, [], errs)
+            self.assertTrue(any("differs by >15%" in w for w in warns), warns)
+
+            # 5. multiImage fixedTargetLayerIds validation + Admin preview caveat warning
+            mi_doc = _base_doc()
+            mi_doc["templates"][0]["layers"][0]["property"]["individuation_image"]["option"] = 0
+            mi_doc["templates"][0]["layers"][0]["property"].pop("imageUpload", None)
+            mi_doc["templates"][0]["layers"].insert(
+                0,
+                {
+                    "id": 901,
+                    "layer_id": 901,
+                    "pid": 0,
+                    "type": "multiImage",
+                    "title": "Upload Photos",
+                    "index_layer": 3,
+                    "index_preview": 1,
+                    "visible": 1,
+                    "tools": {"type": "multiImage", "left": 0, "top": 0, "width": 1600, "height": 1600},
+                    "property": {
+                        "multi_image": {
+                            "text": "Upload Photos",
+                            "minCount": 1,
+                            "maxCount": 1,
+                            "fixedTargetLayerIds": ["201"],
+                        }
+                    },
+                },
+            )
+            errs, warns, _ = validate_zip(_pack(t, "multi-ok", mi_doc))
+            self.assertEqual(errs, [], errs)
+            self.assertTrue(any("Pixozy Admin right-side preview does NOT wire multiImage" in w for w in warns), warns)
+
+            # Invalid multiImage bounds & unknown/duplicate targets
+            mi_bad = copy.deepcopy(mi_doc)
+            mi_bad["templates"][0]["layers"][0]["property"]["multi_image"] = {
+                "text": "Upload Photos",
+                "minCount": 4,
+                "maxCount": 2,
+                "fixedTargetLayerIds": ["201", "201", "9999"],
+            }
+            errs, _, _ = validate_zip(_pack(t, "multi-bad", mi_bad))
+            self.assertTrue(any("cannot exceed maxCount" in e for e in errs), errs)
+            self.assertTrue(any("duplicate layer ID '201'" in e for e in errs), errs)
+            self.assertTrue(any("'9999' does not match any layer id" in e for e in errs), errs)
 
 
 if __name__ == "__main__":

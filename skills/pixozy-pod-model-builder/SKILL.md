@@ -1,7 +1,7 @@
 ---
 name: pixozy-pod-model-builder
 metadata:
-  version: "2.7.0"
+  version: "2.7.1"
   repository: "https://github.com/lmafwo/pixozy-skills"
 description: >-
   Official Pixozy AI Model Builder, Diagnostics & Auto-Fix Assistant. Design,
@@ -18,7 +18,7 @@ description: >-
   jewelry chains, paid add-on fees & quantities, curved text, calendars, and maps.
 ---
 
-# Pixozy POD Model Builder & Diagnostics Assistant (`v2.7.0`)
+# Pixozy POD Model Builder & Diagnostics Assistant (`v2.7.1`)
 
 Create, diagnose, repair, validate, and package **Pixozy-compatible customization model ZIPs** that merchants can drag directly into Pixozy Admin (`Artworks → Import`, password left blank) and publish on **Shopify, Shopline, and Shoplazza**.
 
@@ -65,7 +65,7 @@ Follow these 5 steps whenever a user asks to design or adapt a POD product for P
 Map the product brief to Pixozy's native capabilities before generating assets:
 - **Modular Part-Replacement Cliparts (局部替换剪贴画)**: Mix-and-match swappable eyes, hats, hair, glasses, poses, and pet outfits using single clipart (`option: 1`), multi-level clipart groups (`option: 2`, `clipartGroup`), automatic linked switching (`categoryFollow` + `grouped_reposition`), optional part toggles (`layerToggle`), and zoomed `thumb_image` swatches paired with pixel-aligned full-frame `origin_image` PNGs.
 - **Cross-Language / Minor-Language Model Localization (`EN → DE / FR / ES / IT / PT / NL / PL / JA / KO / AR / HE`)**: Translate ONLY buyer-facing labels (`title`, `individuation_*.title`, `base_option.text`, `pixozy.schema.layers[].label`), visible option display names, and default sample canvas text (`tools.text`, `defaultValue`); **NEVER** translate layer/option IDs, engine enums (`option`/`image`/`show`/`warmLed`), ZIP asset paths, or Pixozy's AI upload token `{当前上传图片}` (keep AI image prompts in clear English). Always run `validate_pixozy_zip.py --target-locale <code|de|fr|...>` to verify bundled font glyph coverage (`ÄÖÜäöüß`, accents, CJK/RTL) and ensure +25% text-length room for European languages (full guide: `../pixozy-storefront-launch-qa/references/04-multilingual-localization-guide.md`).
-- **Photo & AI Customization**: Buyer upload (`option: 3`), fixed transparency masks (`customShape` / `imageMask`), transparent contour stickers (`tools.imageContourBorder`), deterministic AI pipelines (`orderedProcessing`), photo/text/option/clipart-driven AI (`aiProcessing` with `{当前上传图片}`, `promptInputs`, `referenceLayerId`, or pure `mode: "text-to-image"`), and multi-reference AI preview (`ai_preview`).
+- **Photo, 3D Perspective & AI Customization**: Buyer upload (`option: 3`), **non-AI real-time multi-photo 3D perspective frames** (`1` background + `N` independent `imageUpload` layers with `tools.imagePerspective` + matching `cropAspectRatio` + optional transparent foreground overlay for spokes/bezels — works live in BOTH Pixozy Admin & storefront!), fixed transparency masks (`customShape` / `imageMask`), transparent contour stickers (`tools.imageContourBorder`), deterministic AI pipelines (`orderedProcessing`), photo/text/option/clipart-driven AI (`aiProcessing` with `{当前上传图片}`, `promptInputs`, `referenceLayerId`, or pure `mode: "text-to-image"`), and multi-reference AI preview (`ai_preview`).
 - **Material / Lighting Effects**: Acrylic LED/edge-glow (`base_text.acrylicPreset`), 3D embroidery (`tools.effects` + `tools.embroideryThreads`), metallic/laser engraving, ring inner-surface engraving (`tools.ringSurface`), night-light glow, optical glass reflection overlay.
 - **Monetization & Upsells (附加费)**: Paid option add-ons (`base_option.priceOn: true` + `price.value`), multi-select (`multiple: true`), per-option independent quantities (`quantity`), conditional layer visibility (`condition`).
 - **Dynamic & Native Vector Engines**: Curved text (`ellipseArc` + `curveEnable: true`), 10-point text warp, `calendar` (heart/circle/rect highlight + per-part colors), `jewelry-chain`, `map`, `moon-phase`, `star-map`, `qrcode`, and 13+ native vector generators.
@@ -86,13 +86,14 @@ Read only the specific reference file(s) needed for the requested product:
 - Always include an `800×800` transparent PNG (`transparent-800x800.png`) for `plan_config.imported_previews` and an `800×800` cover image for `preview_image`.
 
 ### Step 3: Author `uploads/custom/export/info.txt`
-Observe the **6 non-negotiable Pixozy rules** (full details in `references/01-zip-contract-and-pitfalls.md`):
+Observe the **7 non-negotiable Pixozy rules** (full details in `references/01-zip-contract-and-pitfalls.md`):
 1. **Standard unencrypted ZIP** containing `uploads/custom/export/info.txt` and all referenced `/uploads/...` files.
 2. **Layer Z-Order**: Assign `index_layer` ascending (`1` = bottommost background mockup, `N` = topmost overlay), and store `templates[0].layers` in reverse (`top-to-bottom` array order).
-3. **`imported_previews` 1:1 Scale Rule**: `imported_previews.images[0].width/height` AND every print layer `rect.width/height` MUST equal the **exact natural pixel dimensions** of `image_url` (recommended: `transparent-800x800.png` with `width: 800, height: 800, rect: { left: 0, top: 0, width: 800, height: 800, angle: 0 }`). Mismatching `800` vs `1600` causes a 2× zoomed/cropped preview in Pixozy Admin!
-4. **Curved Text (`ellipseArc`)**: MUST set `"curveEnable": true`. Angle `0°` is **12 o'clock (top center)**, `180°` is **6 o'clock (bottom center)**; the arc draws at `y = top - radiusY` (top arch) or `y = top + radiusY` (bottom smile arch).
-5. **Preview vs Production Flags**: Set `renderToCanvas: false, renderToMirrorCanvas: false, previewShow: true` on all mockup backgrounds, glass sheens, and ambient preview overlays. Keep `renderToCanvas: true` on printable art, masked uploads, texts, and calendars.
-6. **Every Relative Path Must Exist**: Every `/uploads/...` string in `info.txt` (including `preview_image`, `font[].url`, `tools.src`, `tools.fontUrl`, `customShape.uploadShapeUrl`, `apidata[].origin_image/thumb_image`, `imported_previews`) must exist at the exact matching path inside the ZIP.
+3. **Admin Canvas Image Parity (`layer.url` + `tools.src` + `scaleX/scaleY: 1`)**: EVERY static (`option: 0`) and buyer-upload (`option: 3`) image layer MUST set **BOTH** top-level `"url": "/uploads/..."` AND `"tools": { "src": "/uploads/...", "scaleX": 1, "scaleY": 1, ... }`. Omitting top-level `layer.url` renders **100% blank in Pixozy Admin canvas & preview** even if Native V2 storefront falls back to `tools.src`! For real-time multi-photo frames (e.g. 6-photo Ferris Wheel), use **independent `imageUpload` (`option: 3`) layers with `tools.imagePerspective`** (NOT `multiImage.fixedTargetLayerIds`, which does not live-preview inside Pixozy Admin).
+4. **`imported_previews` 1:1 Scale Rule**: `imported_previews.images[0].width/height` AND every print layer `rect.width/height` MUST equal the **exact natural pixel dimensions** of `image_url` (recommended: `transparent-800x800.png` with `width: 800, height: 800, rect: { left: 0, top: 0, width: 800, height: 800, angle: 0 }`). Mismatching `800` vs `1600` causes a 2× zoomed/cropped preview in Pixozy Admin!
+5. **Curved Text (`ellipseArc`)**: MUST set `"curveEnable": true`. Angle `0°` is **12 o'clock (top center)**, `180°` is **6 o'clock (bottom center)**; the arc draws at `y = top - radiusY` (top arch) or `y = top + radiusY` (bottom smile arch).
+6. **Preview vs Production Flags**: Set `renderToCanvas: false, renderToMirrorCanvas: false, previewShow: true` on all mockup backgrounds, glass sheens, and ambient preview overlays. Keep `renderToCanvas: true` on printable art, masked uploads, texts, and calendars.
+7. **Every Relative Path Must Exist**: Every `/uploads/...` string in `info.txt` (including `preview_image`, `font[].url`, `layer.url`, `tools.src`, `tools.fontUrl`, `customShape.uploadShapeUrl`, `apidata[].origin_image/thumb_image`, `imported_previews`) must exist at the exact matching path inside the ZIP.
 
 ### Step 4: Pack & Run Automated Contract Validation
 Use the bundled helper scripts (require Python 3; Pillow optional for pixel-dimension verification):

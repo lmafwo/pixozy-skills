@@ -1417,6 +1417,97 @@ def validate_template(
                     errors.append(f"{loc}: imageContourBorder.fit must be one of {sorted(VALID_CONTOUR_FITS)}")
             if (prop.get("individuation_image") or {}).get("option") == 3:
                 errors.append(f"{loc}: imageContourBorder cannot be placed directly on an upload layer (option: 3)")
+            if tools.get("imagePerspective") is not None:
+                errors.append(f"{loc}: imageContourBorder cannot be combined with tools.imagePerspective")
+
+        # e2. Pixozy Admin image layer parity (top-level layer.url + tools.scaleX/scaleY)
+        if ltype == "image":
+            img_opt_parity = _as_dict(prop.get("individuation_image")).get("option")
+            raw_src = tools.get("src")
+            raw_url = l.get("url")
+            has_src = (
+                (isinstance(raw_src, str) and bool(raw_src.strip()))
+                or (isinstance(raw_src, int) and not isinstance(raw_src, bool) and raw_src >= 0)
+            )
+            has_url = (
+                (isinstance(raw_url, str) and bool(raw_url.strip()))
+                or (isinstance(raw_url, int) and not isinstance(raw_url, bool) and raw_url >= 0)
+            )
+            if img_opt_parity in (0, None, 3) and has_src and not has_url:
+                errors.append(
+                    f"{loc}: image layer defines tools.src ({raw_src!r}) but is missing top-level layer.url — "
+                    f"Pixozy Admin canvas and preview only read layer.url, so this layer renders blank!"
+                )
+            elif (
+                img_opt_parity in (0, None)
+                and isinstance(raw_src, str) and raw_src.strip()
+                and isinstance(raw_url, str) and raw_url.strip()
+                and raw_src.strip() != raw_url.strip()
+            ):
+                warnings.append(
+                    f"{loc}: static image layer has mismatched top-level layer.url ({raw_url!r}) vs tools.src ({raw_src!r}) — keep both identical"
+                )
+            for sk in ("scaleX", "scaleY"):
+                if sk in tools and tools[sk] is not None:
+                    sv = tools[sk]
+                    if not is_finite_num(sv) or sv == 0:
+                        errors.append(f"{loc}: tools.{sk} must be a non-zero finite number (got {sv!r})")
+            if img_opt_parity in (0, None, 3) and has_src and (tools.get("scaleX") is None or tools.get("scaleY") is None):
+                warnings.append(
+                    f"{loc}: image layer is missing explicit tools.scaleX/scaleY (recommended: 1) — add scaleX: 1, scaleY: 1 for Pixozy Admin canvas parity"
+                )
+
+        # e3. 3D Perspective quad checks (matches packages/pod-schema/src/image-perspective.ts)
+        if "imagePerspective" in tools and tools["imagePerspective"] is not None:
+            ip = tools["imagePerspective"]
+            if ltype != "image":
+                errors.append(f"{loc}: tools.imagePerspective is only supported on image layers")
+            elif not isinstance(ip, dict):
+                errors.append(f"{loc}: tools.imagePerspective must be an object")
+            else:
+                sar = ip.get("sourceAspectRatio")
+                sar_valid = is_finite_num(sar) and 0 < sar <= 100
+                if not sar_valid:
+                    errors.append(f"{loc}: tools.imagePerspective.sourceAspectRatio must be a finite number in (0, 100] (got {sar!r})")
+                corners = ip.get("corners")
+                if not isinstance(corners, dict):
+                    errors.append(f"{loc}: tools.imagePerspective.corners must be an object with tl, tr, br, bl")
+                else:
+                    pts: List[Tuple[float, float]] = []
+                    corners_ok = True
+                    for ck in ("tl", "tr", "br", "bl"):
+                        pt = corners.get(ck)
+                        if not isinstance(pt, dict) or not is_finite_num(pt.get("x")) or not is_finite_num(pt.get("y")):
+                            errors.append(f"{loc}: tools.imagePerspective.corners.{ck} must have finite numeric x and y")
+                            corners_ok = False
+                        elif abs(pt["x"]) > 100 or abs(pt["y"]) > 100:
+                            errors.append(f"{loc}: tools.imagePerspective.corners.{ck} coordinates must be within [-100, 100]")
+                            corners_ok = False
+                        else:
+                            pts.append((float(pt["x"]), float(pt["y"])))
+                    if corners_ok:
+                        crosses = [
+                            (pts[(i + 1) % 4][0] - pts[i][0]) * (pts[(i + 2) % 4][1] - pts[(i + 1) % 4][1])
+                            - (pts[(i + 1) % 4][1] - pts[i][1]) * (pts[(i + 2) % 4][0] - pts[(i + 1) % 4][0])
+                            for i in range(4)
+                        ]
+                        if not (all(c > 1e-8 for c in crosses) or all(c < -1e-8 for c in crosses)):
+                            errors.append(
+                                f"{loc}: tools.imagePerspective.corners must form a non-degenerate convex quad in tl->tr->br->bl order"
+                            )
+                # Align cropAspectRatio on imageUpload type=2 with perspective sourceAspectRatio
+                if sar_valid and _as_dict(prop.get("individuation_image")).get("option") == 3:
+                    iu_p = _as_dict(prop.get("imageUpload"))
+                    if iu_p.get("type") == 2 and iu_p.get("cropMode") != "free":
+                        car = iu_p.get("cropAspectRatio")
+                        if car is None:
+                            warnings.append(
+                                f"{loc}: imageUpload (type=2) with tools.imagePerspective should set cropAspectRatio={round(float(sar), 4)} to match sourceAspectRatio"
+                            )
+                        elif is_finite_num(car) and car > 0 and abs(float(car) - float(sar)) / float(sar) > 0.15:
+                            warnings.append(
+                                f"{loc}: imageUpload.cropAspectRatio ({car}) differs by >15% from imagePerspective.sourceAspectRatio ({sar}) — uploaded photos may stretch"
+                            )
 
         # f. ImageUpload containAlign & orderedProcessing checks
         raw_iu = prop.get("imageUpload")
@@ -1986,6 +2077,52 @@ def validate_template(
                         datetime.date.fromisoformat(sdate)
                     except ValueError:
                         errors.append(f"{loc}: calendar.selectedDate '{sdate}' is not a valid calendar date")
+
+        # i2. Multi-Image layer checks (including fixedTargetLayerIds Admin preview caveat)
+        if ltype == "multiImage":
+            raw_mi = prop.get("multi_image")
+            if raw_mi is not None and not isinstance(raw_mi, dict):
+                errors.append(f"{loc}: property.multi_image must be an object")
+            mi = _as_dict(raw_mi)
+            mi_min, mi_max = mi.get("minCount"), mi.get("maxCount")
+            if mi_min is not None and (not isinstance(mi_min, int) or isinstance(mi_min, bool) or mi_min < 0):
+                errors.append(f"{loc}: multi_image.minCount must be a non-negative integer (got {mi_min!r})")
+            if mi_max is not None and (not isinstance(mi_max, int) or isinstance(mi_max, bool) or mi_max <= 0):
+                errors.append(f"{loc}: multi_image.maxCount must be a positive integer (got {mi_max!r})")
+            if (
+                isinstance(mi_min, int) and not isinstance(mi_min, bool)
+                and isinstance(mi_max, int) and not isinstance(mi_max, bool)
+                and mi_min > mi_max
+            ):
+                errors.append(f"{loc}: multi_image.minCount ({mi_min}) cannot exceed maxCount ({mi_max})")
+            if "fixedTargetLayerIds" in mi and mi["fixedTargetLayerIds"] is not None:
+                ft_ids = mi["fixedTargetLayerIds"]
+                if not isinstance(ft_ids, list) or len(ft_ids) == 0:
+                    errors.append(f"{loc}: multi_image.fixedTargetLayerIds must be a non-empty array of unique image layer IDs")
+                else:
+                    seen_ft: Set[str] = set()
+                    for fi, fid in enumerate(ft_ids):
+                        if not isinstance(fid, (str, int)) or isinstance(fid, bool) or not str(fid).strip():
+                            errors.append(f"{loc}: multi_image.fixedTargetLayerIds[{fi}] must be a non-empty layer ID")
+                            continue
+                        fid_s = str(fid).strip()
+                        if fid_s in seen_ft:
+                            errors.append(f"{loc}: multi_image.fixedTargetLayerIds contains duplicate layer ID '{fid_s}'")
+                        seen_ft.add(fid_s)
+                        target_l = layers_by_id_str.get(fid_s)
+                        if target_l is None:
+                            errors.append(f"{loc}: multi_image.fixedTargetLayerIds[{fi}] '{fid_s}' does not match any layer id")
+                        elif target_l.get("type") != "image":
+                            errors.append(f"{loc}: multi_image.fixedTargetLayerIds[{fi}] '{fid_s}' must reference an image layer (got '{target_l.get('type')}')")
+                    if isinstance(mi_max, int) and not isinstance(mi_max, bool) and len(ft_ids) != mi_max:
+                        warnings.append(
+                            f"{loc}: multi_image.fixedTargetLayerIds count ({len(ft_ids)}) differs from maxCount ({mi_max})"
+                        )
+                    warnings.append(
+                        f"{loc}: multi_image.fixedTargetLayerIds only live-previews on the Native V2 storefront — "
+                        f"Pixozy Admin right-side preview does NOT wire multiImage uploads into target layers; "
+                        f"for multi-frame real-time photo preview in both Admin and storefront, prefer independent imageUpload (option: 3) layers with tools.imagePerspective"
+                    )
 
         # j. Condition references
         cond = prop.get("condition")
@@ -2853,6 +2990,8 @@ def validate_zip(
                         detected_components.add("imageText")
                     if tl.get("imageContourBorder"):
                         detected_components.add("imageContourBorder")
+                    if tl.get("imagePerspective"):
+                        detected_components.add("imagePerspective")
                     if pr.get("medztClipartFrame"):
                         detected_components.add("clipartFrame")
                 elif lt in ("text", "paragraph"):

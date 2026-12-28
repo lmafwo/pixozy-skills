@@ -348,6 +348,36 @@ def apply_autofixes_to_doc(
                     if text_fix_notes:
                         fixes.append(f"Layer {lid} ({title}): 补齐真实引擎文本字段 ({'; '.join(text_fix_notes)})")
 
+            # Fix 4: Pixozy Admin image layer parity (missing top-level layer.url causes blank canvas in Admin!)
+            if ltype == "image":
+                prop = _as_dict(layer.get("property"))
+                tools = layer.get("tools") if isinstance(layer.get("tools"), dict) else None
+                img_opt = _as_dict(prop.get("individuation_image")).get("option")
+                if isinstance(tools, dict) and img_opt in (0, None, 3):
+                    raw_src = tools.get("src")
+                    raw_url = layer.get("url")
+                    has_src = (
+                        (isinstance(raw_src, str) and bool(raw_src.strip()))
+                        or (isinstance(raw_src, int) and not isinstance(raw_src, bool) and raw_src >= 0)
+                    )
+                    has_url = (
+                        (isinstance(raw_url, str) and bool(raw_url.strip()))
+                        or (isinstance(raw_url, int) and not isinstance(raw_url, bool) and raw_url >= 0)
+                    )
+                    img_fix_notes: List[str] = []
+                    if has_src and not has_url:
+                        layer["url"] = raw_src
+                        img_fix_notes.append(f"layer.url synced from tools.src ({raw_src!r})")
+                    if has_src:
+                        if tools.get("scaleX") is None:
+                            tools["scaleX"] = 1
+                            img_fix_notes.append("tools.scaleX -> 1")
+                        if tools.get("scaleY") is None:
+                            tools["scaleY"] = 1
+                            img_fix_notes.append("tools.scaleY -> 1")
+                    if img_fix_notes:
+                        fixes.append(f"Layer {lid} ({title}): 修复后台画布图片图层字段 ({'; '.join(img_fix_notes)})")
+
     return doc, fixes
 
 

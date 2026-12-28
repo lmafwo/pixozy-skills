@@ -4,7 +4,7 @@
 
 | `option` | Mode | Key Properties |
 | :---: | :--- | :--- |
-| `0` | Static image (mockup bg, decoration, sheen) | `tools.src`, `renderToCanvas`, `previewShow` |
+| `0` | Static image (mockup bg, decoration, sheen) | top-level `url` + `tools.src` + `scaleX/scaleY: 1`, `renderToCanvas`, `previewShow` |
 | `1` | Single Clipart selector (e.g., eyes, glasses, icons) | `property.clipart` + `clipart_categories[]` |
 | `2` | Grouped Clipart selector (`clipartGroup` + `categoryFollow`) | `property.clipartGroup` + top-level `resource` parent/child tree (see `06-clipart-parts-and-ai-assets.md`) |
 | `3` | Buyer Photo Upload / AI Generation (with optional mask / AI) | `property.imageUpload` |
@@ -129,6 +129,80 @@ For image, text, or paragraph layers needing a non-moving alpha mask anchored to
 ```
 - `x`, `y`, `width`, `height` are normalized to the consumer layer's authored frame (`width > 0`, `height > 0`).
 - Shared image layers do **not** inherit their source layer's mask; configure each consumer independently.
+
+---
+
+### 2B. Real-Time 3D Perspective Multi-Photo Preview (Non-AI — e.g. 6-Photo Ferris Wheel / Tilted Frames)
+
+For physical products with **angled/tilted photo windows** (rotating Ferris wheel frames, desk cubes, angled wall frames, mug panels) that need **instant real-time buyer photo preview with ZERO AI latency**, use **1 clean background mockup (`option: 0`, preview-only) + N independent `imageUpload` (`option: 3`) layers with `tools.imagePerspective`** (+ an optional locked transparent foreground PNG overlay for metal spokes/bezels/glass reflections that pass *in front of* the uploaded photos):
+
+```json
+{
+  "id": 201,
+  "layer_id": 201,
+  "pid": 0,
+  "type": "image",
+  "title": "Photo (1/6) - Top Center",
+  "index_layer": 7,
+  "index_preview": 1,
+  "visible": 1,
+  "selectable": 1,
+  "open": 0,
+  "url": "/uploads/pixozy/ferris-wheel/sample-1.jpg",
+  "tools": {
+    "type": "image",
+    "left": 655.6,
+    "top": 261.9,
+    "width": 266.8,
+    "height": 206.4,
+    "angle": 0,
+    "scaleX": 1,
+    "scaleY": 1,
+    "opacity": 1,
+    "originX": "left",
+    "originY": "top",
+    "src": "/uploads/pixozy/ferris-wheel/sample-1.jpg",
+    "strokeWidth": 0,
+    "imagePerspective": {
+      "sourceAspectRatio": 1.3333,
+      "corners": {
+        "tl": { "x": 0.0, "y": 0.030523 },
+        "tr": { "x": 0.999625, "y": 0.0 },
+        "br": { "x": 1.0, "y": 1.0 },
+        "bl": { "x": 0.0, "y": 1.0 }
+      }
+    }
+  },
+  "property": {
+    "individuation_image": {
+      "option": 3,
+      "renderToCanvas": true,
+      "renderToMirrorCanvas": true,
+      "previewShow": true
+    },
+    "imageUpload": {
+      "type": 2,
+      "title": "Photo (1/6) - Top Center",
+      "uploadRemark": "Upload photo 1 (Top Center frame). Auto-crops 4:3 and previews live.",
+      "requiredOn": true,
+      "cropMode": "fixed",
+      "cropAspectRatio": 1.3333,
+      "initialFit": "cover",
+      "allowZoomOut": true,
+      "allowRotate": true,
+      "minimumSize": { "enabled": false }
+    }
+  }
+}
+```
+
+**Real-Engine `tools.imagePerspective` Rules (Strict)**:
+1. **Always Include Both `layer.url` AND `tools.src` (Plus `scaleX: 1, scaleY: 1`)**: Pre-populate each photo slot with a crisp default sample image whose aspect ratio matches `sourceAspectRatio` (e.g. `800×600` for `1.3333`), so merchants immediately see the finished 3D result upon importing into Pixozy Admin AND buyers see instant live replacement on upload.
+2. **Coordinate System**: Set `tools.{left, top, width, height}` to the bounding box of the 4 frame corners in canvas pixels, then normalize each corner into `[0, 1]` relative to that box (`x = (px - left) / width`, `y = (py - top) / height`).
+3. **Convex Quad Order**: `corners` MUST have keys `tl`, `tr`, `br`, `bl` forming a strictly non-degenerate convex quad (all 4 edge cross-products strictly positive or strictly negative) with finite coordinates in `[-100, 100]` and `sourceAspectRatio` in `(0, 100]`.
+4. **Match `cropAspectRatio` to `sourceAspectRatio`**: On `type: 2` crop uploads, set `imageUpload.cropAspectRatio` equal to `imagePerspective.sourceAspectRatio` (e.g. `1.3333` for 4:3 frames) and `initialFit: "cover"` so uploaded photos never stretch.
+5. **Mutual Exclusion**: Do NOT combine `tools.imagePerspective` with `tools.imageContourBorder`.
+6. **Why Independent `option: 3` Layers Instead of `multiImage.fixedTargetLayerIds`**: Independent `option: 3` upload layers live-preview in **BOTH Pixozy Admin (center canvas + right-side `成品预览`) AND the live storefront**, whereas `multiImage.fixedTargetLayerIds` currently only live-previews on the storefront.
 
 ---
 
@@ -370,4 +444,6 @@ Combines multiple uploaded photos/slots in a fixed order to generate a unified A
 
 ## 6. Multi-Image Fixed Slots (`type: "multiImage"`)
 
-For photo collages (e.g., 3-photo or 4-photo acrylic frames), use `multi_image.fixedTargetLayerIds` bound to independent static image layers on the same template. Empty slots remain hidden in both preview and production output, and dragging swaps slot contents without shifting intermediate images.
+`multi_image.fixedTargetLayerIds` binds a single multi-file uploader to independent static image layers on the same template (empty slots stay hidden on storefront, dragging swaps slot contents).
+
+> **⚠️ Pixozy Admin Preview Limitation**: `multi_image.fixedTargetLayerIds` currently **only live-previews on the Native V2 storefront** — uploading inside **Pixozy Admin Editor's right-side `成品预览`** does NOT populate the target image layers. Whenever merchants expect to test live multi-photo replacement right inside Pixozy Admin (e.g. 6-photo Ferris wheel frames, multi-window photo plaques), **prefer independent `imageUpload` (`option: 3`) layers with `tools.imagePerspective`** (Section 2B above) instead of `multiImage.fixedTargetLayerIds`.

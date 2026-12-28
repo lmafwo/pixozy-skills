@@ -43,6 +43,8 @@
             "top": 446,
             "width": 828,
             "height": 954,
+            "scaleX": 1,
+            "scaleY": 1,
             "originX": "left",
             "originY": "top",
             "src": "/uploads/pixozy/polaroid/acrylic-glass-sheen.png"
@@ -170,6 +172,8 @@
             "top": 544,
             "width": 736,
             "height": 486,
+            "scaleX": 1,
+            "scaleY": 1,
             "originX": "left",
             "originY": "top",
             "src": "/uploads/pixozy/polaroid/sample-couple.jpg"
@@ -212,6 +216,8 @@
             "top": 0,
             "width": 1600,
             "height": 1600,
+            "scaleX": 1,
+            "scaleY": 1,
             "originX": "left",
             "originY": "top",
             "src": "/uploads/pixozy/polaroid/visor-acrylic-bg.jpg"

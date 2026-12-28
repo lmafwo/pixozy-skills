@@ -2,6 +2,20 @@
 
 All notable changes to `pixozy-skills` will be documented in this file.
 
+## [2.7.1] - 2026-12-28
+
+### Fixed (Pixozy Admin Blank-Canvas Parity, Real-Time 3D Perspective Multi-Photo Preview & `multiImage` Caveat)
+- **Block Blank Image Layers in Pixozy Admin (`validate_pixozy_zip.py`, `diagnose_and_fix_pixozy_zip.py`)**:
+  - `validate_pixozy_zip.py` now raises `[ERROR]` when a static (`option: 0`) or buyer-upload (`option: 3`) image layer defines `tools.src` without top-level `layer.url` (Pixozy Admin canvas & right-side preview read `layer.url` only, causing blank checkerboard previews even when Native V2 storefront falls back to `tools.src`), warns when `tools.scaleX` / `tools.scaleY` are omitted or static `layer.url` diverges from `tools.src`, and rejects non-finite or zero `scaleX` / `scaleY`.
+  - `diagnose_and_fix_pixozy_zip.py --fix` now automatically repairs broken image layers by copying `tools.src` → top-level `layer.url` and setting missing `tools.scaleX/scaleY` to `1`.
+- **Real-Engine `tools.imagePerspective` Validation & Non-AI Multi-Photo Frame Blueprint (`validate_pixozy_zip.py`, `references/03-images-ai-masks-borders.md`)**:
+  - Added exact parity checks matching `packages/pod-schema/src/image-perspective.ts`: validates `sourceAspectRatio` in `(0, 100]`, 4 finite normalized corners (`tl`, `tr`, `br`, `bl`) in `[-100, 100]`, strict convex quad cross-product sign consistency, mutual exclusion with `tools.imageContourBorder`, and `cropAspectRatio` alignment on `type: 2` crop uploads; tracks `"imagePerspective"` in compatibility components.
+  - Documented the **1 Background + N Independent `imageUpload (option: 3)` + `tools.imagePerspective` + Optional Transparent Foreground Overlay** blueprint for instant non-AI multi-photo 3D frames (e.g. 6-photo Ferris Wheel).
+- **`multiImage.fixedTargetLayerIds` Validation & Admin Live Preview Caveat**:
+  - Validates `minCount <= maxCount` and `fixedTargetLayerIds` references (non-empty unique existing `image` layer IDs) and emits an explicit warning that `multiImage.fixedTargetLayerIds` does not live-preview inside Pixozy Admin right-side preview (recommending independent `imageUpload` + `imagePerspective` layers when live Admin + storefront preview is needed).
+- **Examples, Docs & Tests**:
+  - Added explicit `scaleX: 1, scaleY: 1` to `examples/minimal-calendar-polaroid-info.json`, updated `SKILL.md` (7 non-negotiable rules), `references/01-zip-contract-and-pitfalls.md`, `references/03-images-ai-masks-borders.md`, and bumped dual-skill version to `2.7.1`.
+
 ## [2.7.0] - 2026-12-27
 
 ### Added

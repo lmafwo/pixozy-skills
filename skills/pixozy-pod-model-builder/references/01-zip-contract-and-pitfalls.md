@@ -147,6 +147,41 @@ Where these flags live:
 
 ---
 
-## 6. Supported Layer Types (`layer.type`)
+## 6. Pixozy Admin Image Layer Parity (Prevents Blank Canvas in Admin!)
+
+Pixozy's Native V2 storefront falls back to `tools.src`, **but Pixozy Admin Editor (both center canvas and right-side `成品预览`) ONLY reads top-level `layer.url`**!
+
+**CRITICAL PITFALL**:
+- Writing `tools.src: "/uploads/..."` WITHOUT top-level `"url": "/uploads/..."` on static (`option: 0`) or buyer-upload (`option: 3`) image layers makes the entire artwork render as a **100% blank checkerboard** after importing into Pixozy Admin!
+- Always author **both** top-level `url` AND `tools.src`, plus explicit `"scaleX": 1, "scaleY": 1`:
+
+```json
+{
+  "id": 101,
+  "layer_id": 101,
+  "type": "image",
+  "url": "/uploads/pixozy/my-product/mockup-bg.jpg",
+  "tools": {
+    "type": "image",
+    "left": 0,
+    "top": 0,
+    "width": 1600,
+    "height": 1600,
+    "angle": 0,
+    "scaleX": 1,
+    "scaleY": 1,
+    "opacity": 1,
+    "originX": "left",
+    "originY": "top",
+    "src": "/uploads/pixozy/my-product/mockup-bg.jpg",
+    "strokeWidth": 0
+  }
+}
+```
+> Both `validate_pixozy_zip.py` (raises `[ERROR]`) and `diagnose_and_fix_pixozy_zip.py --fix` (auto-syncs `layer.url` from `tools.src` and restores `scaleX/scaleY = 1`) enforce this contract.
+
+---
+
+## 7. Supported Layer Types (`layer.type`)
 
 `text`, `paragraph`, `image`, `color`, `calendar`, `music`, `video`, `neon`, `scrabble`, `aiPreview`, `multiImage`, `option`, `product`.
