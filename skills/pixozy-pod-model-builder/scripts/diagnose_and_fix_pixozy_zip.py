@@ -368,7 +368,10 @@ def apply_autofixes_to_doc(
                     if has_src and not has_url:
                         layer["url"] = raw_src
                         img_fix_notes.append(f"layer.url synced from tools.src ({raw_src!r})")
-                    if has_src:
+                    elif has_url and not has_src:
+                        tools["src"] = raw_url
+                        img_fix_notes.append(f"tools.src synced from layer.url ({raw_url!r})")
+                    if has_src or has_url:
                         if tools.get("scaleX") is None:
                             tools["scaleX"] = 1
                             img_fix_notes.append("tools.scaleX -> 1")

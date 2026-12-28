@@ -77,7 +77,7 @@ def read_skill_version() -> str:
     ver_file = Path(__file__).resolve().parents[1] / "VERSION"
     if ver_file.is_file():
         return ver_file.read_text(encoding="utf-8").strip() or "unknown"
-    return "2.7.1"
+    return "2.7.2"
 
 
 def normalize_url(raw_url: str) -> str:

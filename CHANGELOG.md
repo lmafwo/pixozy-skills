@@ -2,6 +2,21 @@
 
 All notable changes to `pixozy-skills` will be documented in this file.
 
+## [2.7.2] - 2026-12-28
+
+### Fixed (Adversarial Review: AI Clipart Reference Exemption, Empty Static Image Catch, `cropAspectRatio`, `fixedTargetLayerIds` & Buyer Form Ordering)
+- **Eliminate False-Positive Warning on AI Style Reference Clipart Layers (`validate_pixozy_zip.py`)**:
+  - Clipart / clipartGroup layers bound as `aiProcessing.referenceLayerId` (e.g. Pieceify-style multi-style AI puzzle preview switchers with `previewShow: true, renderToCanvas: false`) are now exempted from the "buyer-customizable image layer excluded from production" warning so clean models validate `READY` (`0 errors, 0 warnings`).
+- **Complete Image Source & `cropAspectRatio` Validation (`validate_pixozy_zip.py`, `diagnose_and_fix_pixozy_zip.py`)**:
+  - Raises `[ERROR]` when a visible static image layer (`option: 0`, non-dynamic vector, not targeted by `ai_preview.outputLayerIds` or `multi_image.fixedTargetLayerIds`) omits **both** `layer.url` and `tools.src`.
+  - Warns when `layer.url` is set without `tools.src` (and extends `diagnose_and_fix_pixozy_zip.py --fix` to sync `layer.url -> tools.src` and check `scaleX/scaleY` whenever either `url` or `src` is present).
+  - Raises `[ERROR]` on non-positive or non-numeric `imageUpload.cropAspectRatio`.
+- **`multiImage.fixedTargetLayerIds` Real-Engine Uniqueness & Static Target Guard (`validate_pixozy_zip.py`)**:
+  - Rejects duplicate `fixedTargetLayerIds` claimed by multiple `multiImage` layers on the same template (matching `packages/pod-schema/src/artwork.ts`) and warns when targeting a non-static image layer (e.g. `option: 3` upload).
+- **Buyer Form Simulation `index_preview` Ordering (`validate_pixozy_zip.py`)**:
+  - `simulate_buyer_form()` now sorts visible buyer fields ascending by `index_preview` (matching Pixozy Admin `useFormItems.ts`), fixing reversed field listings when `index_preview` differs from z-order.
+- **Docs & Regression Tests**: Documented the Pieceify multi-style AI puzzle blueprint + subject-isolation prompt rule in `references/03-images-ai-masks-borders.md`, added full `v2.7.2` regression coverage in `tests/test_skill.py`, and synced dual-skill version to `2.7.2`.
+
 ## [2.7.1] - 2026-12-28
 
 ### Fixed (Pixozy Admin Blank-Canvas Parity, Real-Time 3D Perspective Multi-Photo Preview & `multiImage` Caveat)

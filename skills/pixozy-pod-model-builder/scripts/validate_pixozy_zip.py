@@ -105,6 +105,25 @@ VALID_CONTAIN_ALIGNS = {
     "right-center",
 }
 VALID_CONTOUR_FITS = {"fill", "cover", "contain"}
+DYNAMIC_IMAGE_TOOL_KEYS = {
+    "imageMoonPhase",
+    "imageStarMap",
+    "imageClock",
+    "imageSoundwave",
+    "imageMorseCode",
+    "imageZodiac",
+    "imageHeartbeat",
+    "imageBarcode",
+    "imageCoordinates",
+    "imageBirthStats",
+    "imageRomanNumeral",
+    "imageBirthstone",
+    "imagePetPaw",
+    "imageMonogram",
+    "imageVarsityCrest",
+    "imageJewelryChain",
+    "imageQrCode",
+}
 VALID_ORDERED_STEPS = {
     ("generate",),
     ("crop", "generate"),
@@ -655,7 +674,20 @@ def simulate_buyer_form(
     leaked_by_mismatch: List[Dict[str, Any]] = []
     seen_cond_group_keys: Set[str] = set()
 
-    for l in layers:
+    # Match Pixozy Admin useFormItems.ts: sort buyer form fields ascending by index_preview
+    ordered_layers = [
+        l for _, l in sorted(
+            enumerate(layers),
+            key=lambda pair: (
+                float(pair[1]["index_preview"])
+                if isinstance(pair[1], dict) and is_finite_num(pair[1].get("index_preview"))
+                else float("inf"),
+                pair[0],
+            ),
+        )
+    ]
+
+    for l in ordered_layers:
         if not isinstance(l, dict):
             continue
         lid = str(l.get("id", ""))
@@ -1223,6 +1255,9 @@ def validate_template(
 
     ai_bound_text_layer_ids: Set[str] = set()
     ai_canvas_hidden_layer_ids: Set[str] = set()
+    ai_ref_clipart_layer_ids: Set[str] = set()
+    external_image_target_ids: Set[str] = set()
+    fixed_target_owners: Dict[str, str] = {}
     for l in dict_layers:
         l_prop = _as_dict(l.get("property"))
         if l.get("type") == "image":
@@ -1231,8 +1266,20 @@ def validate_template(
                 for pi in iu_ai["promptInputs"]:
                     if isinstance(pi, dict) and pi.get("layerId") is not None:
                         ai_bound_text_layer_ids.add(str(pi["layerId"]).strip())
+            if iu_ai.get("enabled") is True and isinstance(iu_ai.get("referenceLayerId"), str) and iu_ai["referenceLayerId"].strip():
+                ai_ref_clipart_layer_ids.add(iu_ai["referenceLayerId"].strip())
+        elif l.get("type") == "multiImage":
+            mi_ft = _as_dict(l_prop.get("multi_image")).get("fixedTargetLayerIds")
+            if isinstance(mi_ft, list):
+                for fid in mi_ft:
+                    if isinstance(fid, (str, int)) and not isinstance(fid, bool) and str(fid).strip():
+                        external_image_target_ids.add(str(fid).strip())
         elif l.get("type") == "aiPreview" and l.get("visible") not in (False, 0):
             l_aip = _as_dict(l_prop.get("ai_preview"))
+            if isinstance(l_aip.get("outputLayerIds"), list):
+                for oid in l_aip["outputLayerIds"]:
+                    if isinstance(oid, str) and oid.strip():
+                        external_image_target_ids.add(oid.strip())
             l_ci = l_aip.get("canvasImage")
             if isinstance(l_ci, dict) and isinstance(l_ci.get("hideLayerIds"), list):
                 for hid in l_ci["hideLayerIds"]:
@@ -1438,6 +1485,23 @@ def validate_template(
                     f"{loc}: image layer defines tools.src ({raw_src!r}) but is missing top-level layer.url — "
                     f"Pixozy Admin canvas and preview only read layer.url, so this layer renders blank!"
                 )
+            elif img_opt_parity in (0, None, 3) and has_url and not has_src:
+                warnings.append(
+                    f"{loc}: image layer defines top-level layer.url ({raw_url!r}) without tools.src — "
+                    f"set both identically for full Admin + Native V2 parity"
+                )
+            elif (
+                img_opt_parity in (0, None)
+                and not has_url
+                and not has_src
+                and l.get("visible") not in (False, 0)
+                and not prop.get("medztClipartFrame")
+                and not any(tools.get(dk) is not None for dk in DYNAMIC_IMAGE_TOOL_KEYS)
+                and str(lid) not in external_image_target_ids
+            ):
+                errors.append(
+                    f"{loc}: static image layer has neither layer.url nor tools.src — it will render blank in both Pixozy Admin and storefront!"
+                )
             elif (
                 img_opt_parity in (0, None)
                 and isinstance(raw_src, str) and raw_src.strip()
@@ -1452,7 +1516,7 @@ def validate_template(
                     sv = tools[sk]
                     if not is_finite_num(sv) or sv == 0:
                         errors.append(f"{loc}: tools.{sk} must be a non-zero finite number (got {sv!r})")
-            if img_opt_parity in (0, None, 3) and has_src and (tools.get("scaleX") is None or tools.get("scaleY") is None):
+            if img_opt_parity in (0, None, 3) and (has_src or has_url) and (tools.get("scaleX") is None or tools.get("scaleY") is None):
                 warnings.append(
                     f"{loc}: image layer is missing explicit tools.scaleX/scaleY (recommended: 1) — add scaleX: 1, scaleY: 1 for Pixozy Admin canvas parity"
                 )
@@ -1514,6 +1578,10 @@ def validate_template(
         if raw_iu is not None and not isinstance(raw_iu, dict):
             errors.append(f"{loc}: property.imageUpload must be an object")
         iu = _as_dict(raw_iu)
+        if "cropAspectRatio" in iu and iu["cropAspectRatio"] is not None:
+            car_val = iu["cropAspectRatio"]
+            if not is_finite_num(car_val) or car_val <= 0:
+                errors.append(f"{loc}: imageUpload.cropAspectRatio must be a positive finite number (got {car_val!r})")
         if "initialFit" in iu and iu["initialFit"] not in ("cover", "contain"):
             errors.append(f"{loc}: imageUpload.initialFit must be 'cover' or 'contain'")
         if iu.get("containAlign") is not None and iu.get("containAlign") != "":
@@ -2114,6 +2182,19 @@ def validate_template(
                             errors.append(f"{loc}: multi_image.fixedTargetLayerIds[{fi}] '{fid_s}' does not match any layer id")
                         elif target_l.get("type") != "image":
                             errors.append(f"{loc}: multi_image.fixedTargetLayerIds[{fi}] '{fid_s}' must reference an image layer (got '{target_l.get('type')}')")
+                        else:
+                            prev_owner = fixed_target_owners.get(fid_s)
+                            if prev_owner is not None and prev_owner != str(lid):
+                                errors.append(
+                                    f"{loc}: multi_image.fixedTargetLayerIds[{fi}] '{fid_s}' is already claimed by multiImage Layer {prev_owner} — fixed targets must be unique across the template"
+                                )
+                            else:
+                                fixed_target_owners[fid_s] = str(lid)
+                            target_opt = _as_dict(_as_dict(target_l.get("property")).get("individuation_image")).get("option")
+                            if target_opt not in (0, None):
+                                warnings.append(
+                                    f"{loc}: multi_image.fixedTargetLayerIds[{fi}] '{fid_s}' targets a non-static image layer (option={target_opt}) — bind fixedTargetLayerIds to static (option=0) target layers"
+                                )
                     if isinstance(mi_max, int) and not isinstance(mi_max, bool) and len(ft_ids) != mi_max:
                         warnings.append(
                             f"{loc}: multi_image.fixedTargetLayerIds count ({len(ft_ids)}) differs from maxCount ({mi_max})"
@@ -2183,7 +2264,13 @@ def validate_template(
         # Production consistency: customizable buyer-facing layer excluded from production
         if ltype == "image":
             inv = _as_dict(prop.get("individuation_image"))
-            if inv.get("option") in (1, 2, 3) and "image" not in eff_hidden and inv.get("previewShow", True) is not False and inv.get("renderToCanvas", True) is False:
+            if (
+                inv.get("option") in (1, 2, 3)
+                and "image" not in eff_hidden
+                and inv.get("previewShow", True) is not False
+                and inv.get("renderToCanvas", True) is False
+                and str(lid) not in ai_ref_clipart_layer_ids
+            ):
                 warnings.append(
                     f"{loc}: buyer-customizable image layer is visible in preview (previewShow=true) "
                     f"but excluded from production (renderToCanvas=false) — buyer edits may be missing from factory print!"

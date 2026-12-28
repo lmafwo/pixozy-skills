@@ -756,7 +756,7 @@ class TestPixozySkillScripts(unittest.TestCase):
         sys.path.insert(0, str(launch_scripts))
         from validate_store_csv import read_skill_version as launch_ver, validate_store_csv
 
-        self.assertEqual(launch_ver(), "2.7.1")
+        self.assertEqual(launch_ver(), "2.7.2")
 
         with tempfile.TemporaryDirectory() as tmp:
             t = Path(tmp)
@@ -2170,7 +2170,7 @@ class TestPixozySkillScripts(unittest.TestCase):
         launch_dir = repo_root / "skills/pixozy-storefront-launch-qa"
 
         # 1. Version parity across VERSION files, SKILL.md frontmatter/headings, README & CHANGELOG
-        expected = "2.7.1"
+        expected = "2.7.2"
         self.assertEqual((builder_dir / "VERSION").read_text(encoding="utf-8").strip(), expected)
         self.assertEqual((launch_dir / "VERSION").read_text(encoding="utf-8").strip(), expected)
         builder_skill = (builder_dir / "SKILL.md").read_text(encoding="utf-8")
@@ -3553,6 +3553,189 @@ class TestPixozySkillScripts(unittest.TestCase):
             self.assertTrue(any("cannot exceed maxCount" in e for e in errs), errs)
             self.assertTrue(any("duplicate layer ID '201'" in e for e in errs), errs)
             self.assertTrue(any("'9999' does not match any layer id" in e for e in errs), errs)
+
+    def test_v272_adversarial_review_fixes(self):
+        """Regression for v2.7.2: AI reference clipart exemption, empty static image error, url-only sync, cropAspectRatio <= 0, cross-multiImage target uniqueness, and index_preview form ordering."""
+        from diagnose_and_fix_pixozy_zip import fix_pixozy_zip
+
+        def _puzzle_doc() -> dict:
+            return {
+                "name": "Pieceify Multi-Style Puzzle",
+                "width": 1600,
+                "high": 1600,
+                "style": "PNG-RGB",
+                "status": "normal",
+                "preview_image": "/uploads/pixozy/p/cover.png",
+                "font": [],
+                "resource": [
+                    [
+                        {
+                            "type": "clipart",
+                            "category": {"id": 700, "pid": 0, "name": "Art Styles", "category_type": "clipart_category", "children_type": 1},
+                            "list": [
+                                {"id": 7001, "relation_id": 700, "name": "Oil Painting", "type": "image", "order": 1, "origin_image": "/uploads/pixozy/p/s1.png", "thumb_image": "/uploads/pixozy/p/s1.png"},
+                                {"id": 7002, "relation_id": 700, "name": "Cartoon", "type": "image", "order": 2, "origin_image": "/uploads/pixozy/p/s2.png", "thumb_image": "/uploads/pixozy/p/s2.png"},
+                            ],
+                        }
+                    ]
+                ],
+                "additional_options": [],
+                "clipart_categories": [],
+                "resourceOther": [
+                    "/uploads/pixozy/p/cover.png",
+                    "/uploads/pixozy/p/transparent-800x800.png",
+                    "/uploads/pixozy/p/bg.png",
+                    "/uploads/pixozy/p/s1.png",
+                    "/uploads/pixozy/p/s2.png",
+                    "/uploads/pixozy/p/up.png",
+                ],
+                "plan_config": {
+                    "title": "Puzzle",
+                    "type": 1,
+                    "imported_previews": {
+                        "version": 1,
+                        "images": [
+                            {
+                                "key": "main",
+                                "image_url": "/uploads/pixozy/p/transparent-800x800.png",
+                                "width": 800,
+                                "height": 800,
+                                "layers": [{"type": "print", "artwork_ref": "self", "visible": True, "opacity": 1, "rect": {"left": 0, "top": 0, "width": 800, "height": 800, "angle": 0}}],
+                            }
+                        ],
+                    },
+                },
+                "templates": [
+                    {
+                        "id": 1,
+                        "tid": 1,
+                        "name": "Front",
+                        "layers": [
+                            {
+                                "id": 201,
+                                "layer_id": 201,
+                                "type": "image",
+                                "title": "Upload Your Photo",
+                                "index_layer": 3,
+                                "index_preview": 2,
+                                "visible": 1,
+                                "url": "/uploads/pixozy/p/up.png",
+                                "tools": {"type": "image", "src": "/uploads/pixozy/p/up.png", "left": 160, "top": 160, "width": 1280, "height": 1280, "scaleX": 1, "scaleY": 1},
+                                "property": {
+                                    "individuation_image": {"option": 3, "previewShow": True, "renderToCanvas": True},
+                                    "imageUpload": {
+                                        "type": 2,
+                                        "title": "Upload Your Photo",
+                                        "requiredOn": True,
+                                        "cropMode": "fixed",
+                                        "cropAspectRatio": 1,
+                                        "initialFit": "cover",
+                                        "aiProcessing": {"enabled": True, "referenceLayerId": "301", "prompt": "Restyle ONLY {当前上传图片} into the reference art style.", "allowRegenerate": True},
+                                    },
+                                },
+                            },
+                            {
+                                "id": 301,
+                                "layer_id": 301,
+                                "type": "image",
+                                "title": "Choose Your Art Style",
+                                "index_layer": 2,
+                                "index_preview": 1,
+                                "visible": 1,
+                                "url": "/uploads/pixozy/p/s1.png",
+                                "tools": {"type": "image", "src": "/uploads/pixozy/p/s1.png", "left": 160, "top": 160, "width": 1280, "height": 1280, "scaleX": 1, "scaleY": 1},
+                                "property": {
+                                    "individuation_image": {"option": 1, "previewShow": True, "renderToCanvas": False},
+                                    "clipart": {"title": "Choose Your Art Style", "requiredOn": True, "category": {"valueCategoryId": 700, "valueDefault": 7001, "showType": 1}},
+                                },
+                            },
+                            {
+                                "id": 101,
+                                "layer_id": 101,
+                                "type": "image",
+                                "title": "Tabletop Bg",
+                                "index_layer": 1,
+                                "index_preview": 3,
+                                "visible": 1,
+                                "url": "/uploads/pixozy/p/bg.png",
+                                "tools": {"type": "image", "src": "/uploads/pixozy/p/bg.png", "left": 0, "top": 0, "width": 1600, "height": 1600, "scaleX": 1, "scaleY": 1},
+                                "property": {"individuation_image": {"option": 0, "previewShow": True, "renderToCanvas": False}},
+                            },
+                        ],
+                    }
+                ],
+            }
+
+        def _pack(tmp_root: Path, slug: str, doc: dict) -> Path:
+            stage = tmp_root / slug
+            info_p = stage / "uploads/custom/export/info.txt"
+            info_p.parent.mkdir(parents=True, exist_ok=True)
+            info_p.write_text(json.dumps(doc), encoding="utf-8")
+            for fn in ("cover.png", "transparent-800x800.png", "bg.png", "s1.png", "s2.png", "up.png"):
+                write_transparent_png(stage / "uploads/pixozy/p" / fn, 800, 800)
+            out_z = tmp_root / f"{slug}.zip"
+            pack_zip(stage, out_z)
+            return out_z
+
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+
+            # 1. Clean AI reference clipart (previewShow=true, renderToCanvas=false) -> 0 errors, 0 warnings, READY + index_preview ordering!
+            errs, warns, summary = validate_zip(_pack(t, "puzzle-clean", _puzzle_doc()))
+            self.assertEqual(errs, [], errs)
+            self.assertEqual(warns, [], warns)
+            self.assertEqual(summary["compatibility"]["status"], "READY")
+            labels = [f["label"] for f in summary["buyer_form"]["visible_always"]]
+            self.assertEqual(labels, ["Choose Your Art Style", "Upload Your Photo"])
+
+            # 2. Static image with neither url nor tools.src -> ERROR; url-only without tools.src -> WARN + autofix syncs tools.src & scaleX/scaleY!
+            empty_static = _puzzle_doc()
+            empty_static["templates"][0]["layers"][2].pop("url")
+            empty_static["templates"][0]["layers"][2]["tools"].pop("src")
+            errs, _, _ = validate_zip(_pack(t, "empty-static", empty_static))
+            self.assertTrue(any("neither layer.url nor tools.src" in e for e in errs), errs)
+
+            url_only = _puzzle_doc()
+            url_only["templates"][0]["layers"][2]["tools"].pop("src")
+            url_only["templates"][0]["layers"][2]["tools"].pop("scaleX")
+            url_only_z = _pack(t, "url-only", url_only)
+            errs, warns, _ = validate_zip(url_only_z)
+            self.assertEqual(errs, [], errs)
+            self.assertTrue(any("without tools.src" in w for w in warns), warns)
+            self.assertTrue(any("missing explicit tools.scaleX/scaleY" in w for w in warns), warns)
+            fixed_z = t / "url-only-fixed.zip"
+            fixes, _ = fix_pixozy_zip(url_only_z, fixed_z)
+            self.assertEqual(len(fixes), 1, fixes)
+            pe, pw, _ = validate_zip(fixed_z)
+            self.assertEqual((pe, pw), ([], []))
+
+            # 3. Invalid negative/zero cropAspectRatio -> ERROR
+            bad_car = _puzzle_doc()
+            bad_car["templates"][0]["layers"][0]["property"]["imageUpload"]["cropAspectRatio"] = -1.5
+            errs, _, _ = validate_zip(_pack(t, "bad-car", bad_car))
+            self.assertTrue(any("imageUpload.cropAspectRatio must be a positive finite number" in e for e in errs), errs)
+
+            # 4. Cross-multiImage duplicate target -> ERROR; non-static option=3 target -> WARN
+            mi_conflict = _puzzle_doc()
+            mi_conflict["templates"][0]["layers"].insert(
+                0,
+                {
+                    "id": 902, "layer_id": 902, "type": "multiImage", "title": "Multi B", "index_layer": 5, "index_preview": 4, "visible": 1,
+                    "tools": {"type": "multiImage", "left": 0, "top": 0, "width": 1600, "height": 1600},
+                    "property": {"multi_image": {"text": "Multi B", "minCount": 1, "maxCount": 1, "fixedTargetLayerIds": ["101"]}},
+                },
+            )
+            mi_conflict["templates"][0]["layers"].insert(
+                0,
+                {
+                    "id": 901, "layer_id": 901, "type": "multiImage", "title": "Multi A", "index_layer": 4, "index_preview": 5, "visible": 1,
+                    "tools": {"type": "multiImage", "left": 0, "top": 0, "width": 1600, "height": 1600},
+                    "property": {"multi_image": {"text": "Multi A", "minCount": 1, "maxCount": 2, "fixedTargetLayerIds": ["101", "201"]}},
+                },
+            )
+            errs, warns, _ = validate_zip(_pack(t, "mi-conflict", mi_conflict))
+            self.assertTrue(any("already claimed by multiImage" in e for e in errs), errs)
+            self.assertTrue(any("targets a non-static image layer (option=3)" in w for w in warns), warns)
 
 
 if __name__ == "__main__":
