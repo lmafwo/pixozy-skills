@@ -2,6 +2,19 @@
 
 All notable changes to `pixozy-skills` will be documented in this file.
 
+## [2.7.3] - 2026-12-29
+
+### Added & Hardened (Tiered Photo-Count Upsell Blueprint: 6 Photos vs 12 Photos +$4.99 + Deep-Review Guardrails)
+- **Tiered Multi-Photo Pricing Blueprint (`references/04-options-fees-conditions.md`, `SKILL.md`)**:
+  - Documented the complete copy-ready **6 Photos (Base / +$X) vs 12 Photos (+$4.99)** pattern pairing a paid `option` layer (`base_option.priceOn: true` + `price.value`) with conditional `imageUpload` (`option: 3`) layers (`condition`, `clearOnHide: true`, `previewShow: false, renderToCanvas: true` placed in zero-overlap canvas margins for factory production, plus the 2-SKU/2-side alternative for dual-side 3D preview).
+- **Production Print Collision, Paid Option & Condition Contract Parity (`validate_pixozy_zip.py`)**:
+  - **Production Upload Overlap Detection**: Pairwise checks all `renderToCanvas=true` `imageUpload` (`option: 3`) layers and warns when non-mutually-exclusive uploads overlap by ≥20% on the production canvas (while exempting mutually exclusive single-select layout alternatives).
+  - **Paid Option Fee Guardrails**: Rejects duplicate `id` entries in `base_option.price.value` (`[ERROR]`), rejects non-zero `category.apidata[].price` omitted from `base_option.price.value` when `priceOn: true` (`[ERROR]`, since Pixozy checkout reads fees only from `price.value`), warns when `priceOn` is disabled while non-zero option prices are configured, and warns when `price.value` diverges from `apidata[].price`.
+  - **`condition.scope` / `action` / Self-Watch / `clearOnHide` Parity**: Mirrors `packages/pod-schema/src/artwork.ts` hard validation (`condition.scope: "control"` requires an `imageUpload` layer with `clearOnHide: true` → `[ERROR]`; `condition.scope` must be `"layer"|"control"`), validates `condition.layers.action` in `("show", "hide")` (`[ERROR]`), rejects self-referencing `watch_option == layer.id` (`[ERROR]`), warns on empty `desired_value: []`, validates boolean `imageUpload.clearOnHide`, and warns on ordinary conditional `imageUpload` layers omitting `clearOnHide: true`.
+- **Auto-Fix Parity (`diagnose_and_fix_pixozy_zip.py --fix`)**:
+  - Automatically sets `imageUpload.clearOnHide: true` on conditional / control-scoped `imageUpload` layers and synchronizes `base_option.price.value` with `category.apidata[].price` (populating missing entries, removing exact duplicates, aligning stale `apidata` display prices without guessing conflicting fees).
+- **Regression Coverage & Version Sync**: Added comprehensive `v2.7.3` unit tests in `tests/test_skill.py` and bumped dual-skill version to `2.7.3`.
+
 ## [2.7.2] - 2026-12-28
 
 ### Fixed (Adversarial Review: AI Clipart Reference Exemption, Empty Static Image Catch, `cropAspectRatio`, `fixedTargetLayerIds` & Buyer Form Ordering)

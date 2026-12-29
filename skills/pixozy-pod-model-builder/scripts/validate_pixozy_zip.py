@@ -987,6 +987,42 @@ def _extract_condition_signature(
     return (action, grouped, constant, tuple(sorted(rules_out, key=str)))
 
 
+def _conditions_mutually_exclusive(
+    sig_a: Optional[Tuple[Any, ...]],
+    sig_b: Optional[Tuple[Any, ...]],
+    single_select_option_ids: Set[str],
+) -> bool:
+    """Return True when two condition signatures are guaranteed never to hold simultaneously."""
+    if sig_a is None or sig_b is None:
+        return False
+    act_a, grp_a, const_a, rules_a = sig_a
+    act_b, grp_b, const_b, rules_b = sig_b
+    if const_a is False or const_b is False:
+        return True
+    if grp_a or grp_b or not rules_a or not rules_b:
+        return False
+
+    # Complement pair: single show rule vs identical hide rule on the same layer/values
+    if len(rules_a) == 1 and len(rules_b) == 1 and {act_a, act_b} == {"show", "hide"}:
+        ra, rb = rules_a[0], rules_b[0]
+        if ra[0] == rb[0] and ra[2] == rb[2] and ra[4] == rb[4] and ra[4] and ra[5] is None and rb[5] is None and ra[6] is None and rb[6] is None:
+            return True
+
+    # Both AND-combined "show" conditions requiring disjoint option sets on the same single-select option layer
+    if act_a == "show" and act_b == "show":
+        if any(r[1].lower() == "or" for r in rules_a) or any(r[1].lower() == "or" for r in rules_b):
+            return False
+        pos_a: Dict[str, Set[str]] = {}
+        for dep_id, _op, neg, _lit, vals, tl_sig, ta_sig in rules_a:
+            if not neg and vals and dep_id in single_select_option_ids and "*" not in vals and "-1" not in vals and tl_sig is None and ta_sig is None:
+                pos_a[dep_id] = set(vals) if dep_id not in pos_a else (pos_a[dep_id] & set(vals))
+        for dep_id, _op, neg, _lit, vals, tl_sig, ta_sig in rules_b:
+            if not neg and vals and dep_id in pos_a and "*" not in vals and "-1" not in vals and tl_sig is None and ta_sig is None:
+                if pos_a[dep_id].isdisjoint(set(vals)):
+                    return True
+    return False
+
+
 def _is_valid_asset_or_https_url(val: Any) -> bool:
     if not isinstance(val, str):
         return False
@@ -1188,6 +1224,7 @@ def validate_template(
 
     # Build lookup maps & verify unique layer IDs within this template
     option_items_by_layer: Dict[int, Set[int]] = {}
+    single_select_option_ids: Set[str] = set()
     layer_ids: Set[int] = set()
     layer_id_strs: Set[str] = set()
     layers_by_id_str: Dict[str, Dict[str, Any]] = {}
@@ -1221,6 +1258,8 @@ def validate_template(
                         seen_opt_ids.add(oid)
             if isinstance(lid, int) and not isinstance(lid, bool):
                 option_items_by_layer[lid] = seen_opt_ids
+                if bo.get("multiple") is not True:
+                    single_select_option_ids.add(str(lid))
 
     # Check index_layer z-order consistency
     idx_layers = [l.get("index_layer") for l in dict_layers if isinstance(l.get("index_layer"), int) and not isinstance(l.get("index_layer"), bool)]
@@ -1582,6 +1621,23 @@ def validate_template(
             car_val = iu["cropAspectRatio"]
             if not is_finite_num(car_val) or car_val <= 0:
                 errors.append(f"{loc}: imageUpload.cropAspectRatio must be a positive finite number (got {car_val!r})")
+        if "clearOnHide" in iu and iu["clearOnHide"] is not None and not isinstance(iu["clearOnHide"], bool):
+            errors.append(f"{loc}: imageUpload.clearOnHide must be a boolean (got {iu['clearOnHide']!r})")
+        sl_for_iu = (schema_layers_by_id or {}).get(str(lid)) if lid is not None else None
+        raw_cond_f = _as_dict(prop.get("condition"))
+        raw_scond_f = _as_dict(sl_for_iu.get("condition")) if isinstance(sl_for_iu, dict) else {}
+        cond_scope_f = raw_cond_f.get("scope") or raw_scond_f.get("scope")
+        has_upload_cond = bool(_as_dict(raw_cond_f.get("layers")).get("options")) or bool(raw_scond_f.get("rules") or raw_scond_f.get("dependsOnLayerId") is not None)
+        if ltype == "image" and _as_dict(prop.get("individuation_image")).get("option") == 3:
+            if cond_scope_f == "control" and iu.get("clearOnHide") is not True:
+                errors.append(
+                    f"{loc}: condition.scope='control' requires imageUpload.clearOnHide=true (real Pixozy schema rejects import otherwise)"
+                )
+            elif has_upload_cond and iu.get("clearOnHide") is not True:
+                warnings.append(
+                    f"{loc}: conditional imageUpload layer omits imageUpload.clearOnHide=true — "
+                    f"add clearOnHide: true so switching back to a smaller tier (e.g. 12 Photos -> 6 Photos) clears hidden uploads cleanly"
+                )
         if "initialFit" in iu and iu["initialFit"] not in ("cover", "contain"):
             errors.append(f"{loc}: imageUpload.initialFit must be 'cover' or 'contain'")
         if iu.get("containAlign") is not None and iu.get("containAlign") != "":
@@ -2096,11 +2152,17 @@ def validate_template(
             bo_cat = _as_dict(bo.get("category"))
             apidata = bo_cat.get("apidata") if isinstance(bo_cat.get("apidata"), list) else []
             valid_ids = {item["id"] for item in apidata if isinstance(item, dict) and isinstance(item.get("id"), int) and not isinstance(item.get("id"), bool)}
+            apidata_price_by_id = {
+                item["id"]: item.get("price")
+                for item in apidata
+                if isinstance(item, dict) and isinstance(item.get("id"), int) and not isinstance(item.get("id"), bool)
+            }
+            pval = _as_dict(bo.get("price")).get("value")
             if bo.get("priceOn") is True:
-                pval = _as_dict(bo.get("price")).get("value")
                 if not isinstance(pval, list) or not pval:
                     errors.append(f"{loc}: priceOn=true requires base_option.price.value array")
                 else:
+                    seen_price_ids: Set[int] = set()
                     for entry in pval:
                         if not isinstance(entry, dict):
                             errors.append(f"{loc}: price.value entries must be objects")
@@ -2109,8 +2171,38 @@ def validate_template(
                         price = entry.get("price")
                         if oid not in valid_ids:
                             errors.append(f"{loc}: price.value references unknown option id {oid}")
+                        elif oid in seen_price_ids:
+                            errors.append(f"{loc}: base_option.price.value contains duplicate option id {oid}")
+                        else:
+                            seen_price_ids.add(oid)
                         if not is_finite_num(price) or price < 0:
                             errors.append(f"{loc}: invalid fee price {price!r} for option id {oid}")
+                        elif oid in apidata_price_by_id and is_finite_num(apidata_price_by_id[oid]):
+                            if abs(float(apidata_price_by_id[oid]) - float(price)) > 1e-6:
+                                warnings.append(
+                                    f"{loc}: option id {oid} price mismatch between base_option.price.value ({price}) "
+                                    f"and category.apidata[].price ({apidata_price_by_id[oid]}) — keep both synchronized"
+                                )
+                    for oid, api_price in apidata_price_by_id.items():
+                        if is_finite_num(api_price) and float(api_price) > 0 and oid not in seen_price_ids:
+                            errors.append(
+                                f"{loc}: option id {oid} sets category.apidata[].price={api_price} > 0 "
+                                f"but is missing from base_option.price.value — Pixozy checkout reads fees only from price.value and will silently charge $0!"
+                            )
+            else:
+                nonzero_items: List[str] = []
+                for oid, api_price in apidata_price_by_id.items():
+                    if is_finite_num(api_price) and float(api_price) > 0:
+                        nonzero_items.append(f"apidata[{oid}]={api_price}")
+                if isinstance(pval, list):
+                    for entry in pval:
+                        if isinstance(entry, dict) and is_finite_num(entry.get("price")) and float(entry["price"]) > 0:
+                            nonzero_items.append(f"price.value[{entry.get('id')}]={entry['price']}")
+                if nonzero_items:
+                    warnings.append(
+                        f"{loc}: option defines non-zero price(s) ({', '.join(nonzero_items[:4])}) while base_option.priceOn is not true — "
+                        f"checkout will silently charge $0 unless base_option.priceOn: true is enabled!"
+                    )
             if bo.get("multiple") is True:
                 if bo_cat.get("valueDefault") is not None:
                     warnings.append(f"{loc}: multiple=true should use category.valueDefaultIds (array) instead of valueDefault")
@@ -2208,19 +2300,42 @@ def validate_template(
         # j. Condition references
         cond = prop.get("condition")
         if isinstance(cond, dict):
+            cond_scope = cond.get("scope")
+            if cond_scope is not None:
+                if cond_scope not in ("layer", "control"):
+                    errors.append(f"{loc}: condition.scope must be 'layer' or 'control' (got {cond_scope!r})")
+                elif cond_scope == "control":
+                    is_img_upload = (
+                        ltype == "image"
+                        and _as_dict(prop.get("individuation_image")).get("option") == 3
+                        and isinstance(prop.get("imageUpload"), dict)
+                    )
+                    if not is_img_upload:
+                        errors.append(f"{loc}: condition.scope='control' requires an imageUpload (option=3) layer")
             cond_layers = _as_dict(cond.get("layers"))
+            cond_action = cond_layers.get("action")
+            if cond_action is not None and cond_action not in ("show", "hide"):
+                errors.append(f"{loc}: condition.layers.action must be 'show' or 'hide' (got {cond_action!r})")
             cond_opts = cond_layers.get("options") if isinstance(cond_layers.get("options"), list) else []
             for c in cond_opts:
                 if not isinstance(c, dict):
                     continue
                 watch = c.get("watch_option")
-                desired = c.get("desired_value") if isinstance(c.get("desired_value"), list) else []
-                if watch not in layer_ids:
+                raw_desired = c.get("desired_value")
+                desired = raw_desired if isinstance(raw_desired, list) else []
+                if watch == lid:
+                    errors.append(f"{loc}: condition watch_option {watch} cannot reference itself")
+                elif watch not in layer_ids:
                     errors.append(f"{loc}: condition watch_option {watch} does not match any layer id")
-                elif watch in option_items_by_layer:
-                    for dv in desired:
-                        if dv not in option_items_by_layer[watch]:
-                            errors.append(f"{loc}: condition desired_value {dv} not found in option layer {watch}")
+                else:
+                    if isinstance(raw_desired, list) and len(raw_desired) == 0:
+                        warnings.append(
+                            f"{loc}: condition on watch_option {watch} has empty desired_value [] — rule will never match any option"
+                        )
+                    elif watch in option_items_by_layer:
+                        for dv in desired:
+                            if dv not in option_items_by_layer[watch]:
+                                errors.append(f"{loc}: condition desired_value {dv} not found in option layer {watch}")
 
         # k. Hidden controls slot mismatch, form sanity, external font & production consistency checks
         sl = (schema_layers_by_id or {}).get(str(lid)) if lid is not None else None
@@ -2519,6 +2634,40 @@ def validate_template(
                         f"{prefix}Text ghosting conflict: Layer {id1} ({t1}) and Layer {id2} ({t2}) overlap at the same canvas position "
                         f"with {reason} — both may render simultaneously causing double/ghosted text!"
                     )
+
+    # m2. Production imageUpload bounding-box overlap check (catches hidden back-side uploads colliding with front uploads on factory print)
+    prod_upload_entries: List[Tuple[str, str, Tuple[float, float, float, float], Optional[Any]]] = []
+    for l in dict_layers:
+        if l.get("type") != "image" or l.get("visible") in (False, 0):
+            continue
+        prop = _as_dict(l.get("property"))
+        inv = _as_dict(prop.get("individuation_image"))
+        if inv.get("option") != 3 or inv.get("renderToCanvas", True) is False:
+            continue
+        tools = _as_dict(l.get("tools"))
+        ubox = _layer_bbox(tools)
+        if not ubox:
+            continue
+        lid_s = str(l.get("id", ""))
+        title = str(l.get("title") or "")
+        sl_u = (schema_layers_by_id or {}).get(lid_s)
+        csig = _extract_condition_signature(l, sl_u)
+        prod_upload_entries.append((lid_s, title, ubox, csig))
+
+    for i in range(len(prod_upload_entries)):
+        id1, t1, b1, c1 = prod_upload_entries[i]
+        for j in range(i + 1, len(prod_upload_entries)):
+            id2, t2, b2, c2 = prod_upload_entries[j]
+            ratio = _box_overlap_ratio(b1, b2)
+            if ratio < 0.20:
+                continue
+            if _conditions_mutually_exclusive(c1, c2, single_select_option_ids):
+                continue
+            warnings.append(
+                f"{prefix}Production upload overlap: Layer {id1} ({t1}) and Layer {id2} ({t2}) overlap by "
+                f"{ratio * 100:.0f}% on the production canvas (renderToCanvas=true) and are not mutually exclusive — "
+                f"printed buyer photos will collide in factory output; place previewShow=false extra photos in clear non-overlapping canvas margins!"
+            )
 
     # n. Unwired visual option check (Bug 2 & 6) & Multi-variant Size default consistency check (Bug 4)
     referenced_layer_ids: Set[str] = set()

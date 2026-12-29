@@ -756,7 +756,7 @@ class TestPixozySkillScripts(unittest.TestCase):
         sys.path.insert(0, str(launch_scripts))
         from validate_store_csv import read_skill_version as launch_ver, validate_store_csv
 
-        self.assertEqual(launch_ver(), "2.7.2")
+        self.assertEqual(launch_ver(), "2.7.3")
 
         with tempfile.TemporaryDirectory() as tmp:
             t = Path(tmp)
@@ -2170,7 +2170,7 @@ class TestPixozySkillScripts(unittest.TestCase):
         launch_dir = repo_root / "skills/pixozy-storefront-launch-qa"
 
         # 1. Version parity across VERSION files, SKILL.md frontmatter/headings, README & CHANGELOG
-        expected = "2.7.2"
+        expected = "2.7.3"
         self.assertEqual((builder_dir / "VERSION").read_text(encoding="utf-8").strip(), expected)
         self.assertEqual((launch_dir / "VERSION").read_text(encoding="utf-8").strip(), expected)
         builder_skill = (builder_dir / "SKILL.md").read_text(encoding="utf-8")
@@ -3224,7 +3224,8 @@ class TestPixozySkillScripts(unittest.TestCase):
             run_cmd("csv", "done")
 
             # 4. 2-strike retry/switch -> 3rd-strike auto-defer on pod-sign-1 (with stale timer reset for backfill!)
-            with sqlite3.connect(db) as conn:
+            from contextlib import closing
+            with closing(sqlite3.connect(db)) as conn:
                 raw_st = json.loads(conn.execute("SELECT data FROM ledger WHERE id=1").fetchone()[0])
                 raw_st["progress"] = time.time() - 600
                 conn.execute("UPDATE ledger SET data=? WHERE id=1", (json.dumps(raw_st),))
@@ -3736,6 +3737,255 @@ class TestPixozySkillScripts(unittest.TestCase):
             errs, warns, _ = validate_zip(_pack(t, "mi-conflict", mi_conflict))
             self.assertTrue(any("already claimed by multiImage" in e for e in errs), errs)
             self.assertTrue(any("targets a non-static image layer (option=3)" in w for w in warns), warns)
+
+    def test_v273_tiered_photo_upsell_pricing_and_clear_on_hide(self):
+        """Regression for v2.7.3: 6-vs-12 photo (+$4.99) paid option price sync & conditional imageUpload clearOnHide rules."""
+
+        def _tiered_doc() -> dict:
+            return {
+                "name": "Ferris Wheel 6 vs 12 Photos (+$4.99)",
+                "width": 1600,
+                "high": 1600,
+                "style": "PNG-RGB",
+                "status": "normal",
+                "preview_image": "/uploads/pixozy/f/cover.png",
+                "font": [],
+                "resource": [],
+                "additional_options": [],
+                "clipart_categories": [],
+                "resourceOther": [
+                    "/uploads/pixozy/f/cover.png",
+                    "/uploads/pixozy/f/transparent-800x800.png",
+                    "/uploads/pixozy/f/bg.png",
+                    "/uploads/pixozy/f/s1.png",
+                ],
+                "plan_config": {
+                    "title": "Ferris",
+                    "type": 1,
+                    "imported_previews": {
+                        "version": 1,
+                        "images": [
+                            {
+                                "key": "main",
+                                "image_url": "/uploads/pixozy/f/transparent-800x800.png",
+                                "width": 800,
+                                "height": 800,
+                                "layers": [{"type": "print", "artwork_ref": "self", "visible": True, "opacity": 1, "rect": {"left": 0, "top": 0, "width": 800, "height": 800, "angle": 0}}],
+                            }
+                        ],
+                    },
+                },
+                "templates": [
+                    {
+                        "id": 1,
+                        "tid": 1,
+                        "name": "Front",
+                        "layers": [
+                            {
+                                "id": 301,
+                                "layer_id": 301,
+                                "type": "option",
+                                "title": "Photo Package",
+                                "index_layer": 4,
+                                "index_preview": 1,
+                                "visible": 1,
+                                "tools": {"type": "option", "left": 0, "top": 0, "width": 0, "height": 0},
+                                "property": {
+                                    "base_option": {
+                                        "text": "Choose Photo Quantity",
+                                        "requiredOn": True,
+                                        "priceOn": True,
+                                        "price": {"value": [{"id": 8001, "price": 0}, {"id": 8002, "price": 4.99}]},
+                                        "category": {
+                                            "value": 800,
+                                            "valueDefault": 8001,
+                                            "showType": 2,
+                                            "apidata": [
+                                                {"id": 8001, "relation_id": 800, "name": "6 Photos (Front Only)", "type": "addition", "price": 0, "order": 1},
+                                                {"id": 8002, "relation_id": 800, "name": "12 Photos (Double-Sided +$4.99)", "type": "addition", "price": 4.99, "order": 2},
+                                            ],
+                                        },
+                                    }
+                                },
+                            },
+                            {
+                                "id": 207,
+                                "layer_id": 207,
+                                "type": "image",
+                                "title": "Back Photo (7/12)",
+                                "index_layer": 3,
+                                "index_preview": 3,
+                                "visible": 1,
+                                "url": "/uploads/pixozy/f/s1.png",
+                                "tools": {"type": "image", "src": "/uploads/pixozy/f/s1.png", "left": 100, "top": 1200, "width": 200, "height": 150, "scaleX": 1, "scaleY": 1},
+                                "property": {
+                                    "individuation_image": {"option": 3, "previewShow": False, "renderToCanvas": True},
+                                    "imageUpload": {"type": 2, "title": "Back Photo (7/12)", "requiredOn": True, "clearOnHide": True, "cropMode": "fixed", "cropAspectRatio": 1.3333, "initialFit": "cover"},
+                                    "condition": {"type": 2, "loadOn": False, "layers": {"action": "show", "options": [{"watch_option": 301, "desired_value": [8002]}]}},
+                                },
+                            },
+                            {
+                                "id": 201,
+                                "layer_id": 201,
+                                "type": "image",
+                                "title": "Front Photo (1/6)",
+                                "index_layer": 2,
+                                "index_preview": 2,
+                                "visible": 1,
+                                "url": "/uploads/pixozy/f/s1.png",
+                                "tools": {"type": "image", "src": "/uploads/pixozy/f/s1.png", "left": 655, "top": 262, "width": 267, "height": 206, "scaleX": 1, "scaleY": 1},
+                                "property": {
+                                    "individuation_image": {"option": 3, "previewShow": True, "renderToCanvas": True},
+                                    "imageUpload": {"type": 2, "title": "Front Photo (1/6)", "requiredOn": True, "cropMode": "fixed", "cropAspectRatio": 1.3333, "initialFit": "cover"},
+                                },
+                            },
+                            {
+                                "id": 101,
+                                "layer_id": 101,
+                                "type": "image",
+                                "title": "Ferris Wheel Bg",
+                                "index_layer": 1,
+                                "index_preview": 4,
+                                "visible": 1,
+                                "url": "/uploads/pixozy/f/bg.png",
+                                "tools": {"type": "image", "src": "/uploads/pixozy/f/bg.png", "left": 0, "top": 0, "width": 1600, "height": 1600, "scaleX": 1, "scaleY": 1},
+                                "property": {"individuation_image": {"option": 0, "previewShow": True, "renderToCanvas": False}},
+                            },
+                        ],
+                    }
+                ],
+            }
+
+        def _pack(tmp_root: Path, slug: str, doc: dict) -> Path:
+            stage = tmp_root / slug
+            info_p = stage / "uploads/custom/export/info.txt"
+            info_p.parent.mkdir(parents=True, exist_ok=True)
+            info_p.write_text(json.dumps(doc), encoding="utf-8")
+            for fn in ("cover.png", "transparent-800x800.png", "bg.png", "s1.png"):
+                write_transparent_png(stage / "uploads/pixozy/f" / fn, 800, 800)
+            out_z = tmp_root / f"{slug}.zip"
+            pack_zip(stage, out_z)
+            return out_z
+
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+
+            # 1. Clean 6-vs-12 (+$4.99) model passes with 0 errors, 0 warnings, READY
+            errs, warns, summary = validate_zip(_pack(t, "clean-6v12", _tiered_doc()))
+            self.assertEqual(errs, [], errs)
+            self.assertEqual(warns, [], warns)
+            self.assertEqual(summary["compatibility"]["status"], "READY")
+            self.assertIn("paidOptions", summary["compatibility"]["detected_components"])
+            self.assertIn("conditions", summary["compatibility"]["detected_components"])
+
+            # 2. Mismatched apidata[].price vs price.value + missing clearOnHide -> warnings
+            mm = _tiered_doc()
+            mm["templates"][0]["layers"][0]["property"]["base_option"]["category"]["apidata"][1]["price"] = 0
+            mm["templates"][0]["layers"][1]["property"]["imageUpload"].pop("clearOnHide")
+            errs, warns, _ = validate_zip(_pack(t, "mm-6v12", mm))
+            self.assertEqual(errs, [], errs)
+            self.assertTrue(any("price mismatch between base_option.price.value" in w for w in warns), warns)
+            self.assertTrue(any("omits imageUpload.clearOnHide=true" in w for w in warns), warns)
+
+            # 3. Non-boolean clearOnHide -> ERROR
+            bad_coh = _tiered_doc()
+            bad_coh["templates"][0]["layers"][1]["property"]["imageUpload"]["clearOnHide"] = "true"
+            errs, _, _ = validate_zip(_pack(t, "bad-coh", bad_coh))
+            self.assertTrue(any("imageUpload.clearOnHide must be a boolean" in e for e in errs), errs)
+
+            # 4. Production upload overlap: non-mutually-exclusive overlapping back/front uploads -> WARN;
+            #    mutually-exclusive single-select alternatives in the same slot -> NO false positive
+            ov = _tiered_doc()
+            ov["templates"][0]["layers"][1]["tools"].update({"left": 660, "top": 270, "width": 250, "height": 190})
+            errs, warns, _ = validate_zip(_pack(t, "ov-prod", ov))
+            self.assertEqual(errs, [], errs)
+            self.assertTrue(any("Production upload overlap" in w for w in warns), warns)
+
+            mutex = _tiered_doc()
+            mutex["templates"][0]["layers"][1]["tools"].update({"left": 655, "top": 262, "width": 267, "height": 206})
+            mutex["templates"][0]["layers"][2]["property"]["condition"] = {
+                "type": 2, "loadOn": False,
+                "layers": {"action": "show", "options": [{"watch_option": 301, "desired_value": [8001]}]},
+            }
+            mutex["templates"][0]["layers"][2]["property"]["imageUpload"]["clearOnHide"] = True
+            errs, warns, _ = validate_zip(_pack(t, "mutex-prod", mutex))
+            self.assertEqual(errs, [], errs)
+            self.assertFalse(any("Production upload overlap" in w for w in warns), warns)
+
+            # 5. priceOn=false with non-zero prices -> WARN (silent $0 checkout trap)
+            po_off = _tiered_doc()
+            po_off["templates"][0]["layers"][0]["property"]["base_option"]["priceOn"] = False
+            errs, warns, _ = validate_zip(_pack(t, "po-off", po_off))
+            self.assertEqual(errs, [], errs)
+            self.assertTrue(any("while base_option.priceOn is not true" in w for w in warns), warns)
+
+            # 6. Duplicate price.value[].id AND non-zero apidata[].price omitted from price.value -> ERRORS
+            dup_pv = _tiered_doc()
+            dup_pv["templates"][0]["layers"][0]["property"]["base_option"]["price"]["value"] = [
+                {"id": 8001, "price": 0},
+                {"id": 8001, "price": 0},
+            ]
+            errs, _, _ = validate_zip(_pack(t, "dup-pv", dup_pv))
+            self.assertTrue(any("duplicate option id 8001" in e for e in errs), errs)
+            self.assertTrue(any("missing from base_option.price.value" in e for e in errs), errs)
+
+            # 7. condition.scope='control' without clearOnHide=true OR on non-imageUpload -> hard ERRORS
+            ctrl_no_coh = _tiered_doc()
+            ctrl_no_coh["templates"][0]["layers"][1]["property"]["condition"]["scope"] = "control"
+            ctrl_no_coh["templates"][0]["layers"][1]["property"]["imageUpload"]["clearOnHide"] = False
+            errs, _, _ = validate_zip(_pack(t, "ctrl-no-coh", ctrl_no_coh))
+            self.assertTrue(any("condition.scope='control' requires imageUpload.clearOnHide=true" in e for e in errs), errs)
+
+            ctrl_bad_type = _tiered_doc()
+            ctrl_bad_type["templates"][0]["layers"][3]["property"]["condition"] = {
+                "type": 2, "scope": "control", "loadOn": False,
+                "layers": {"action": "show", "options": [{"watch_option": 301, "desired_value": [8002]}]},
+            }
+            errs, _, _ = validate_zip(_pack(t, "ctrl-bad-type", ctrl_bad_type))
+            self.assertTrue(any("condition.scope='control' requires an imageUpload" in e for e in errs), errs)
+
+            # 8. Invalid condition.layers.action, self-watch cycle, and empty desired_value []
+            bad_cond = _tiered_doc()
+            bad_cond["templates"][0]["layers"][1]["property"]["condition"]["layers"] = {
+                "action": "reveal",
+                "options": [
+                    {"watch_option": 207, "desired_value": [8002]},
+                    {"watch_option": 301, "desired_value": []},
+                ],
+            }
+            errs, warns, _ = validate_zip(_pack(t, "bad-cond", bad_cond))
+            self.assertTrue(any("condition.layers.action must be 'show' or 'hide'" in e for e in errs), errs)
+            self.assertTrue(any("cannot reference itself" in e for e in errs), errs)
+            self.assertTrue(any("empty desired_value []" in w for w in warns), warns)
+
+            # 9. diagnose_and_fix_pixozy_zip --fix auto-repairs clearOnHide + exact dup/missing/mismatched price.value
+            from diagnose_and_fix_pixozy_zip import fix_pixozy_zip
+
+            fixable = _tiered_doc()
+            fixable["templates"][0]["layers"][0]["property"]["base_option"]["price"]["value"] = [
+                {"id": 8001, "price": 0},
+                {"id": 8001, "price": 0},
+            ]  # exact dup + missing 8002 (apidata price=4.99)
+            fixable["templates"][0]["layers"][1]["property"]["imageUpload"].pop("clearOnHide")
+            fixable_zip = _pack(t, "fixable-6v12", fixable)
+            fixed_zip = t / "fixable-6v12-fixed.zip"
+            fixes, _ = fix_pixozy_zip(fixable_zip, fixed_zip)
+            self.assertGreaterEqual(len(fixes), 2, fixes)
+            f_errs, f_warns, f_sum = validate_zip(fixed_zip)
+            self.assertEqual(f_errs, [], f_errs)
+            self.assertEqual(f_warns, [], f_warns)
+            self.assertEqual(f_sum["compatibility"]["status"], "READY")
+
+            # Conflicting duplicate price.value entries must NOT be guessed silently by --fix
+            conflict = _tiered_doc()
+            conflict["templates"][0]["layers"][0]["property"]["base_option"]["price"]["value"] = [
+                {"id": 8002, "price": 4.99},
+                {"id": 8002, "price": 9.99},
+            ]
+            conflict_fixed = t / "conflict-fixed.zip"
+            fix_pixozy_zip(_pack(t, "conflict-6v12", conflict), conflict_fixed)
+            c_errs, _, _ = validate_zip(conflict_fixed)
+            self.assertTrue(any("duplicate option id 8002" in e for e in c_errs), c_errs)
 
 
 if __name__ == "__main__":

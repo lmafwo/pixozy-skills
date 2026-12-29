@@ -1,7 +1,7 @@
 ---
 name: pixozy-pod-model-builder
 metadata:
-  version: "2.7.2"
+  version: "2.7.3"
   repository: "https://github.com/lmafwo/pixozy-skills"
 description: >-
   Official Pixozy AI Model Builder, Diagnostics & Auto-Fix Assistant. Design,
@@ -18,7 +18,7 @@ description: >-
   jewelry chains, paid add-on fees & quantities, curved text, calendars, and maps.
 ---
 
-# Pixozy POD Model Builder & Diagnostics Assistant (`v2.7.2`)
+# Pixozy POD Model Builder & Diagnostics Assistant (`v2.7.3`)
 
 Create, diagnose, repair, validate, and package **Pixozy-compatible customization model ZIPs** that merchants can drag directly into Pixozy Admin (`Artworks → Import`, password left blank) and publish on **Shopify, Shopline, and Shoplazza**.
 
@@ -67,7 +67,7 @@ Map the product brief to Pixozy's native capabilities before generating assets:
 - **Cross-Language / Minor-Language Model Localization (`EN → DE / FR / ES / IT / PT / NL / PL / JA / KO / AR / HE`)**: Translate ONLY buyer-facing labels (`title`, `individuation_*.title`, `base_option.text`, `pixozy.schema.layers[].label`), visible option display names, and default sample canvas text (`tools.text`, `defaultValue`); **NEVER** translate layer/option IDs, engine enums (`option`/`image`/`show`/`warmLed`), ZIP asset paths, or Pixozy's AI upload token `{当前上传图片}` (keep AI image prompts in clear English). Always run `validate_pixozy_zip.py --target-locale <code|de|fr|...>` to verify bundled font glyph coverage (`ÄÖÜäöüß`, accents, CJK/RTL) and ensure +25% text-length room for European languages (full guide: `../pixozy-storefront-launch-qa/references/04-multilingual-localization-guide.md`).
 - **Photo, 3D Perspective & AI Customization**: Buyer upload (`option: 3`), **non-AI real-time multi-photo 3D perspective frames** (`1` background + `N` independent `imageUpload` layers with `tools.imagePerspective` + matching `cropAspectRatio` + optional transparent foreground overlay for spokes/bezels — works live in BOTH Pixozy Admin & storefront!), fixed transparency masks (`customShape` / `imageMask`), transparent contour stickers (`tools.imageContourBorder`), deterministic AI pipelines (`orderedProcessing`), photo/text/option/clipart-driven AI (`aiProcessing` with `{当前上传图片}`, `promptInputs`, `referenceLayerId`, or pure `mode: "text-to-image"`), and multi-reference AI preview (`ai_preview`).
 - **Material / Lighting Effects**: Acrylic LED/edge-glow (`base_text.acrylicPreset`), 3D embroidery (`tools.effects` + `tools.embroideryThreads`), metallic/laser engraving, ring inner-surface engraving (`tools.ringSurface`), night-light glow, optical glass reflection overlay.
-- **Monetization & Upsells (附加费)**: Paid option add-ons (`base_option.priceOn: true` + `price.value`), multi-select (`multiple: true`), per-option independent quantities (`quantity`), conditional layer visibility (`condition`).
+- **Monetization & Upsells (附加费 / 阶梯多图加价)**: Paid option add-ons (`base_option.priceOn: true` + `price.value`), **tiered photo-count upsells** (e.g. `6 Photos` base/`+$X` vs `12 Photos +$4.99` by pairing a paid `option` layer with conditional `imageUpload` layers using `condition` + `clearOnHide: true` + `previewShow: false, renderToCanvas: true`), multi-select (`multiple: true`), per-option independent quantities (`quantity`), conditional layer visibility (`condition`).
 - **Dynamic & Native Vector Engines**: Curved text (`ellipseArc` + `curveEnable: true`), 10-point text warp, `calendar` (heart/circle/rect highlight + per-part colors), `jewelry-chain`, `map`, `moon-phase`, `star-map`, `qrcode`, and 13+ native vector generators.
 
 Read only the specific reference file(s) needed for the requested product:

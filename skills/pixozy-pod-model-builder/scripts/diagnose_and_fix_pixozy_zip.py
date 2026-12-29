@@ -381,6 +381,99 @@ def apply_autofixes_to_doc(
                     if img_fix_notes:
                         fixes.append(f"Layer {lid} ({title}): 修复后台画布图片图层字段 ({'; '.join(img_fix_notes)})")
 
+            # Fix 5: Conditional imageUpload missing clearOnHide: true (including condition.scope='control' hard rule)
+            if ltype == "image" and isinstance(layer.get("property"), dict):
+                prop = layer["property"]
+                inv = _as_dict(prop.get("individuation_image"))
+                cond_obj = _as_dict(prop.get("condition"))
+                scond_obj = _as_dict(sl.get("condition")) if isinstance(sl, dict) else {}
+                has_cond = bool(_as_dict(cond_obj.get("layers")).get("options")) or bool(
+                    scond_obj.get("rules") or scond_obj.get("dependsOnLayerId") is not None
+                )
+                is_control_scope = (cond_obj.get("scope") == "control") or (scond_obj.get("scope") == "control")
+                if inv.get("option") == 3 and (has_cond or is_control_scope):
+                    iu_raw = prop.get("imageUpload")
+                    if isinstance(iu_raw, dict):
+                        cur_coh = iu_raw.get("clearOnHide")
+                        if cur_coh is None or (is_control_scope and cur_coh is not True):
+                            iu_raw["clearOnHide"] = True
+                            if isinstance(sl, dict):
+                                sl_img = _as_dict(_as_dict(sl.get("config")).get("image"))
+                                if isinstance(sl_img.get("upload"), dict):
+                                    sl_img["upload"]["clearOnHide"] = True
+                            fixes.append(
+                                f"Layer {lid} ({title}): 为条件图片上传图层补齐 imageUpload.clearOnHide=true（防止降级切换档位时残留旧图）"
+                            )
+
+            # Fix 6: Paid option (priceOn=true) price.value <-> category.apidata[].price synchronization
+            if ltype == "option" and isinstance(layer.get("property"), dict):
+                bo = layer["property"].get("base_option")
+                if isinstance(bo, dict) and bo.get("priceOn") is True:
+                    apidata = _as_dict(bo.get("category")).get("apidata")
+                    if isinstance(apidata, list) and apidata:
+                        api_by_id: Dict[int, Dict[str, Any]] = {
+                            item["id"]: item
+                            for item in apidata
+                            if isinstance(item, dict) and isinstance(item.get("id"), int) and not isinstance(item.get("id"), bool)
+                        }
+                        price_obj = bo.get("price")
+                        if not isinstance(price_obj, dict):
+                            price_obj = {}
+                            bo["price"] = price_obj
+                        raw_pval = price_obj.get("value")
+                        price_fix_notes: List[str] = []
+
+                        if not isinstance(raw_pval, list) or not raw_pval:
+                            # Populate price.value from apidata when apidata has valid non-negative prices (at least one > 0)
+                            derived = [
+                                {"id": oid, "price": item["price"]}
+                                for oid, item in api_by_id.items()
+                                if is_finite_num(item.get("price")) and float(item["price"]) >= 0
+                            ]
+                            if derived and any(float(d["price"]) > 0 for d in derived):
+                                price_obj["value"] = derived
+                                price_fix_notes.append(f"populated base_option.price.value ({len(derived)} items) from apidata")
+                        else:
+                            # 1) Remove exact (id, price) duplicates; never guess conflicting duplicate prices
+                            deduped: List[Any] = []
+                            seen_exact: set[Tuple[Any, float]] = set()
+                            id_counts: Dict[Any, int] = {}
+                            for e in raw_pval:
+                                if isinstance(e, dict) and isinstance(e.get("id"), int) and not isinstance(e.get("id"), bool) and is_finite_num(e.get("price")):
+                                    key = (e["id"], round(float(e["price"]), 6))
+                                    if key in seen_exact:
+                                        price_fix_notes.append(f"removed exact duplicate price.value entry id={e['id']}")
+                                        continue
+                                    seen_exact.add(key)
+                                    id_counts[e["id"]] = id_counts.get(e["id"], 0) + 1
+                                deduped.append(e)
+                            if len(deduped) != len(raw_pval):
+                                price_obj["value"] = deduped
+                                raw_pval = deduped
+
+                            # 2) Sync authoritative price.value -> mismatched apidata[].price (only for unambiguous IDs)
+                            seen_pv_ids: set[int] = set()
+                            for e in raw_pval:
+                                if isinstance(e, dict) and isinstance(e.get("id"), int) and not isinstance(e.get("id"), bool) and is_finite_num(e.get("price")):
+                                    oid = e["id"]
+                                    seen_pv_ids.add(oid)
+                                    if id_counts.get(oid, 0) == 1 and oid in api_by_id:
+                                        api_p = api_by_id[oid].get("price")
+                                        if not is_finite_num(api_p) or abs(float(api_p) - float(e["price"])) > 1e-6:
+                                            api_by_id[oid]["price"] = e["price"]
+                                            price_fix_notes.append(f"synced apidata[{oid}].price -> {e['price']}")
+
+                            # 3) Append priced apidata items missing from price.value so checkout doesn't charge $0
+                            for oid, item in api_by_id.items():
+                                api_p = item.get("price")
+                                if oid not in seen_pv_ids and is_finite_num(api_p) and float(api_p) > 0:
+                                    raw_pval.append({"id": oid, "price": api_p})
+                                    seen_pv_ids.add(oid)
+                                    price_fix_notes.append(f"added missing price.value entry id={oid} price={api_p}")
+
+                        if price_fix_notes:
+                            fixes.append(f"Layer {lid} ({title}): 同步加价选项价格 ({'; '.join(price_fix_notes)})")
+
     return doc, fixes
 
 
