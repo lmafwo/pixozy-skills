@@ -1,7 +1,7 @@
 ---
 name: pixozy-pod-model-builder
 metadata:
-  version: "2.7.3"
+  version: "2.7.4"
   repository: "https://github.com/lmafwo/pixozy-skills"
 description: >-
   Official Pixozy AI Model Builder, Diagnostics & Auto-Fix Assistant. Design,
@@ -18,14 +18,15 @@ description: >-
   jewelry chains, paid add-on fees & quantities, curved text, calendars, and maps.
 ---
 
-# Pixozy POD Model Builder & Diagnostics Assistant (`v2.7.3`)
+# Pixozy POD Model Builder & Diagnostics Assistant (`v2.7.4`)
 
 Create, diagnose, repair, validate, and package **Pixozy-compatible customization model ZIPs** that merchants can drag directly into Pixozy Admin (`Artworks → Import`, password left blank) and publish on **Shopify, Shopline, and Shoplazza**.
 
 > **Companion Launch Skill**: When the merchant also needs to take a **reference product URL → generate & validate a Shopify/Shoplazza/Shopline CSV → control Chrome (single-window `2+2` tab reuse & auto-close after QA passes) to import & polish price/variants/copy/images → configure Pixozy Campaign (`营销活动`) print areas → run visual QA against the reference URL**, pair this skill with **`pixozy-storefront-launch-qa`** (`../pixozy-storefront-launch-qa/SKILL.md`).
 
-> **Codex / Sandbox Zero-Friction Rules & Error Feedback**:
-> - **Workspace-Only & Offline-First**: Save all generated files (`./translations-de.json`, `./model-de.zip`, `./model-fixed.zip`, `./.pixozy-feedback/`) inside the **current working directory** — NEVER write to `~/` or outside the workspace unless the user explicitly gives that path. Run all local validation/localization/fix scripts **100% offline** (do NOT run `--check-update`, `--check-remote-fonts`, `curl`, or `git pull` unless the user explicitly asks!).
+> **Codex / Sandbox Zero-Friction Rules, Version Check & Error Feedback**:
+> - **Session-Entry Version Check (24h Cached, Non-Blocking)**: At the start of a new task (at most **once per task**), run `python3 scripts/check_skill_update.py --quiet`. It caches the result for **24 hours** in workspace-local `./.pixozy-update-check.json` (0 network calls & 0ms when cached; 30-min negative cache if offline/sandbox-blocked; always exits `0`; set `PIXOZY_SKILLS_NO_UPDATE_CHECK=1` to disable). If a newer release exists, show a 1-line update notice (current vs latest + `npx skills add lmafwo/pixozy-skills`) in your reply and **continue the task immediately — NEVER auto-overwrite skills or block work**.
+> - **Workspace-Only & Offline-First**: Save all generated files (`./translations-de.json`, `./model-de.zip`, `./model-fixed.zip`, `./.pixozy-feedback/`) inside the **current working directory** — NEVER write to `~/` or outside the workspace unless the user explicitly gives that path. Keep all validation/localization/fix runs **100% offline** by default (do NOT run `--check-remote-fonts` or `git pull` unless the user explicitly asks!).
 > - **Error Feedback (Only When Issues Occur & User Confirms)**: Run `python3 scripts/collect_pixozy_feedback.py --zip <file.zip> --category <cat> --summary "<short summary>" --submit-pixozy` to send a **privacy-redacted report straight to Pixozy's no-login Feishu relay** (returns a receipt ID, zero GitHub account needed) AND emit a **WeChat/Feishu support copy card** + local `./.pixozy-feedback/feedback-log.jsonl` (`--stats` aggregates recurring bugs; zero silent telemetry).
 
 ## Two Core Workflows

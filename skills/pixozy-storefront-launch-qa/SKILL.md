@@ -1,7 +1,7 @@
 ---
 name: pixozy-storefront-launch-qa
 metadata:
-  version: "2.7.3"
+  version: "2.7.4"
   repository: "https://github.com/lmafwo/pixozy-skills"
 description: >-
   Goal-driven end-to-end POD product launch (single or 10+ product batch with
@@ -19,16 +19,16 @@ description: >-
   showing, or undersized picture-in-picture preview).
 ---
 
-# Pixozy Storefront Launch & Visual QA (`v2.7.3`)
+# Pixozy Storefront Launch & Visual QA (`v2.7.4`)
 
 Launch personalized POD products from a **reference product URL** to a **verified live storefront** across **Shopify, Shoplazza (店匠), and Shopline** — pairing seamlessly with **`pixozy-pod-model-builder`** and the **Pixozy Tools** Chrome extension.
 
 > **Codex / Sandbox Zero-Friction Rules (避免反复弹权限、拒绝无谓卡顿)**:
 > 1. **Workspace-Only File I/O**: Save ALL outputs inside the **current working directory** (`./product-import.csv`, `./translations-de.json`, `./model-de.zip`, `./.pixozy-feedback/`). NEVER write to `~/`, `/tmp`, or parent directories outside the workspace unless the user explicitly gives that path.
-> 2. **Zero Unsolicited Network Calls**: Run all local scripts (`validate_store_csv.py`, `validate_pixozy_zip.py`, `diagnose_and_fix_pixozy_zip.py`, `localize_pixozy_zip.py`) **100% offline by default**. NEVER run `--check-update`, `--check-images`, `--check-remote-fonts`, `curl`, `git pull`, or live exchange-rate lookups unless the user explicitly asks! Only visit the exact reference URL and store admin URL provided by the user.
+> 2. **24h-Cached Non-Blocking Update Check + Offline Validation**: At the start of a new task (at most **once per task**), run `python3 scripts/check_skill_update.py --quiet` (workspace-local `./.pixozy-update-check.json`, 24h TTL = 0 network calls when cached, 30m negative cache if offline/sandbox-blocked, always exits `0`, respects `PIXOZY_SKILLS_NO_UPDATE_CHECK=1`). If a newer version exists, show a 1-line update notice (`current → latest` + `npx skills add lmafwo/pixozy-skills`) and **continue immediately without blocking or auto-overwriting**. Keep all CSV/ZIP validation, fix, and localization scripts **100% offline** by default (NEVER run `--check-images`, `--check-remote-fonts`, `git pull`, or live exchange-rate lookups unless the user explicitly asks!). Only visit the exact reference URL and store admin URL provided by the user.
 > 3. **Keep Scraped Prices As-Is (价格按抓取原值，不做汇率换算)**: NEVER convert currencies, NEVER look up FX rates, and NEVER pause to ask about exchange rates! Take the exact scraped numeric price from the reference page, strip currency symbols (`$`/`€`/`£`), format with ASCII decimal dot (`29.99`, NEVER `29,99`), set `Published = FALSE` (Draft), and proceed directly without stalling.
 > 4. **Goal-Driven Autonomous Completion — NEVER Stop Halfway (以终态完成为目标，严禁半途交差)**:
->    - Drive straight through **Phase 1 → Phase 5.5** without pausing between phases or stopping at item 4 of a 10-product batch to ask *"should I continue the remaining 6?"*. Apply routine defaults directly (`Published = FALSE`, scraped prices, auto `--fix`, localized copy/SKU/Campaign title).
+>    - Drive straight through **Phase 1 → Phase 5.5** without pausing between phases or stopping at item 4 of a 10-product batch to ask *"should I continue the remaining 6?"*. Apply routine defaults directly (`Published = FALSE` in CSV, **all sales channels selected immediately after import via `管理销售渠道 → 全选`**, scraped prices, auto `--fix`, localized copy/SKU/Campaign title).
 >    - **ONLY 5 valid stop conditions**: (1) login/2FA/CAPTCHA, (2) missing store URL or unapproved publish/delete/payment, (3) unrecoverable account/plugin/5xx failure, (4) same step failed after 3 distinct retries (`retry` → `switch` → auto-`blocked` & backfill!) OR Phase 5 QA failed after 2 closed-loop repair rounds, (5) user cancels. Wait cleanly through async imports/exports, auto-repair validator & QA defects, isolate per-item failures in batches so remaining items still finish, and persist progress + write-intent locks + Chrome `tab_ledger` via the **zero-dependency SQLite ledger `scripts/launch_batch.py`** (`./.pixozy-launch.db`, auto-deleted via `finish` once `COMPLETED`). Full protocol: [`references/06-autonomous-completion-and-checkpoint.md`](./references/06-autonomous-completion-and-checkpoint.md).
 > 5. **Single-Window Chrome Tab Budget & Auto-Close (零新窗口、防重复开页、验完必关)**: Use ONLY native browser-tool calls (`list_pages` / `select_page` / `navigate` / `close_page` — NEVER AppleScript `osascript`, NEVER `open -a "Google Chrome"`, NEVER extra Playwright launches!). Follow the strict **`2 Anchor + 2 Temp Slot`** lifecycle below so Chrome RAM stays low and zero temporary product tabs remain after QA passes.
 > 6. **10+ Product Batch Optimization (多品提效，单轮扛完 10 品)**: For `>= 2` products, harvest all reference URLs via **slim JS extraction** (never flood context with 50 KB full DOM trees!) while exporting Tools ZIPs on the single `REF_TAB` → merge ALL products into **ONE** contiguous `./batch-products-import.csv` (1 validation + 1 store upload instead of 10!) → batch-fix/localize all ZIPs in 1 shell pass → run Track 2 Campaign + QA + auto-close silently through `1..N`.
@@ -109,11 +109,14 @@ Generate a **Shopify-compatible Product CSV** (`./product-import.csv` in the cur
 When controlling Chrome to upload into **Shopify / Shoplazza (店匠) / Shopline**:
 1. Reuse the single matching **`STORE_ADMIN_TAB`** for the target store host/handle (never open a 2nd admin tab for the same store, never hijack a different store's tab, and confirm unsaved changes are saved before navigating in-place). Never invent credentials; if the store admin requires login, pause and let the merchant sign in.
 2. Import the validated CSV through the platform's standard Product Import UI.
-3. **Immediately open the imported product in Store Admin** and verify all 4 areas (fix inline if the platform altered anything during import):
+3. **Immediately inspect the imported product(s) in Store Admin** and verify all **5 areas** (fix inline if the platform altered anything during import):
+   - **Sales Channels — Select ALL (`管理销售渠道 → 全选`, MANDATORY)**: Universal Shopify CSV does **not** enable non-default sales channels (`Facebook`, `Google`, `TikTok`, `Instagram`, `Pinterest`, `Shop`, etc.). Right after import, **ALWAYS select ALL available sales channels** so ad catalogs/feeds sync properly:
+     - **Single product**: Open **「管理销售渠道 / Manage sales channels / 销售渠道」** modal → click **「全选 / Select all」** (verify `selected == total` channels checked) → click **「完成 / Done」** → click **「保存 / Save」**.
+     - **Batch import (`>= 2` products)**: Select all newly imported products in the Store Admin product list → run **Bulk Action (`批量操作 → 管理销售渠道 / 批量修改销售渠道 / Bulk include in sales channels`) → 「全选 / Select all」 → Save** in one pass (fall back to per-item modal only if the platform lacks bulk channel editing), then record `launch_batch.py csv done --sales-channels-all`.
    - **Media Gallery Order**: Confirm Position 1 is the finished hero showcase (NOT a blank preview base!) and detail/lifestyle/size images are in the exact intended order. Drag-reorder if needed.
    - **Variants & Pricing**: Confirm every variant's `Price`, `Compare-at Price`, `SKU`, and `Variant Image` match cleanly with no duplicate or missing variants.
    - **Title, Vendor & Description**: Confirm formatted HTML renders cleanly with no broken inline images and zero competitor names/links.
-   - **Status**: Keep as Draft until Phase 5 Visual QA passes (unless the merchant explicitly authorized immediate publishing).
+   - **Status**: Where the platform supports an independent Draft/Unlisted status alongside pre-checked sales channels, keep Draft until Phase 5 Visual QA passes; where selecting channels in the modal directly governs publication without a separate Draft state, still check ALL sales channels immediately in Phase 3 and proceed directly to Phase 4 & 5.
 
 ---
 
@@ -156,7 +159,7 @@ Compare the **original reference product URL** and **your live storefront previe
 
 | # | Gate | What to Verify |
 | :-: | :--- | :--- |
-| 1 | **Gallery & Hero Order** | Position 1 is a finished personalized hero showcase (NOT a blank preview base); detail images follow logical order. |
+| 1 | **Gallery Order & All Sales Channels** | Position 1 is a finished personalized hero showcase (NOT a blank preview base); detail images follow logical order; **ALL store sales channels (`在线商店` + `Facebook` + `Google` + `TikTok` + etc.) are checked and saved**. |
 | 2 | **Default Customization Visible** | Without touching any input, the default custom name/design is clearly rendered on the preview (never blank!). |
 | 3 | **Framing & Print-Area Scale** | Preview fills 100% cleanly; NO undersized floating "picture-in-picture" box; print/embroidery size matches real product proportions. |
 | 4 | **Effects & Border Fidelity** | Every item in the Phase 1 Visual Ledger (outer yellow/white border, `imageContourBorder`, text stroke, embroidery stitch texture, acrylic glow) matches the reference. |
@@ -183,6 +186,7 @@ Compare the **original reference product URL** and **your live storefront previe
 | [`references/04-multilingual-localization-guide.md`](./references/04-multilingual-localization-guide.md) | Cross-language & minor-language launch playbook (`EN → DE/FR/ES/IT/PT/NL/PL/JA/KO/AR/HE`), Pixozy 14-language storefront packs, safe-vs-forbidden JSON translation table, bundled font diacritic checks, and metric/price rules |
 | [`references/05-chrome-tab-lifecycle-and-memory.md`](./references/05-chrome-tab-lifecycle-and-memory.md) | Single-window Chrome tab lifecycle, `2 Anchor + 2 Temp` slot reuse, tracking-param-only URL normalization, anti-index-drift & `.crdownload` guards, auto-close `REF_TAB` + `PREVIEW_TAB` on QA pass, and host Codex MCP / Chrome Memory Saver setup |
 | [`references/06-autonomous-completion-and-checkpoint.md`](./references/06-autonomous-completion-and-checkpoint.md) | Goal-driven autonomous completion (`COMPLETED` vs `BLOCKED_WITH_CHECKPOINT`), 5-blocker stop whitelist, 10+ product batch pipeline (single merged CSV + slim JS extraction + 1-shot ZIP batch), per-item failure isolation, SQLite batch ledger (`scripts/launch_batch.py`) & Codex CLI auto-resume loop |
-| [`scripts/launch_batch.py`](./scripts/launch_batch.py) | Zero-dependency SQLite single-writer batch state machine (`./.pixozy-launch.db`): atomic `BEGIN IMMEDIATE` write-intent locks (CSV/Artwork/Campaign), 2-strike `retry→switch` & 3rd-strike auto-backfill, persisted Chrome `2+2` tab ledger + URL dedup + baseline guard, `report` & `finish` cleanup |
+| [`scripts/check_skill_update.py`](./scripts/check_skill_update.py) | Zero-dependency 24h-cached non-blocking release checker (`--quiet` for once-per-task session entry, `--force` for manual refresh; `curl` → `urllib` → `git ls-remote` fallback, strict SemVer validation) |
+| [`scripts/launch_batch.py`](./scripts/launch_batch.py) | Zero-dependency SQLite single-writer batch state machine (`./.pixozy-launch.db`): atomic `BEGIN IMMEDIATE` write-intent locks (CSV/Artwork/Campaign), bulk/per-item `--sales-channels-all` tracking, 2-strike `retry→switch` & 3rd-strike auto-backfill, persisted Chrome `2+2` tab ledger + URL dedup + baseline guard, `report` & `finish` cleanup |
 | [`scripts/validate_store_csv.py`](./scripts/validate_store_csv.py) | Zero-dependency CSV pre-flight validator (hero image Position 1 guard, blank-base leak detection, gallery sequence, variants/pricing, `--target-locale` translation/metric/comma-decimal checks, competitor leak scan, optional `--check-images`) |
 | `../pixozy-pod-model-builder/` | Companion skill for building, diagnosing, and auto-fixing Pixozy customization model ZIPs |

@@ -33,7 +33,7 @@ Every end-to-end launch request MUST finish in **one of ONLY two explicit states
 - **NO Anti-Self-Throttling Stops**: NEVER stop at product 3 or 4 of a 10-product batch to summarize progress and ask *"Should I proceed with the remaining 6?"* Drive straight through `1..N` silently until all items finish!
 - **NO Phase-Handoff Stops**: NEVER stop after Phase 2 CSV generation, Phase 3 admin import, or Phase 4.1 ZIP export to tell the merchant *"Next, you can go configure Pixozy Campaign..."* when the user asked for an end-to-end launch.
 - **NO Decision-Paralysis Stops**: NEVER pause to ask about routine defaults — apply standard defaults directly and note them once in the final report:
-  - `Published = FALSE` (Draft)
+  - `Published = FALSE` (Draft) in CSV, followed immediately by **checking ALL sales channels in Phase 3 (`管理销售渠道 → 全选 → 完成 → 保存`, or Bulk Manage Sales Channels for batches)** so Facebook/Google/TikTok feeds sync without missing products
   - Exact scraped prices (zero FX conversion!)
   - Competitor-free localized copy & merchant's own store `Vendor`
   - Clean ASCII `Handle`, deterministic `SKU`, Campaign title matching product title
@@ -66,6 +66,7 @@ Running 10 products naively one-by-one wastes ~100+ extra browser clicks and flo
     --competitor-brands Gossby,Duckbe
   ```
 - Upload `./batch-products-import.csv` **ONCE** in `STORE_ADMIN_TAB` — importing all 10 products in **1 upload instead of 10**!
+- **Immediately Select ALL Sales Channels for the Imported Batch**: Right after CSV import completes in `STORE_ADMIN_TAB`, select all newly imported products in the Store Admin product list → run **Bulk Action (`批量操作 → 管理销售渠道 / Bulk include in sales channels`) → 「全选 / Select all」 → Save** so `在线商店` + `Facebook` + `Google` + `TikTok` + all enabled channels are checked in one shot, then run `scripts/launch_batch.py csv done --sales-channels-all`. (If the store admin does not offer bulk channel editing, check `管理销售渠道 → 全选 → 完成 → 保存` per product during Stage D Step 1 and pass `--sales-channels-all` on `mark <slug> zip_ready`.)
 
 ### Stage C — One-Shot Batch ZIP Fix & Localization (Offline Shell Loop)
 - Run **ONE** workspace-local batch shell command across all exported ZIPs (remember: **fix BEFORE localize** so leaked hidden controls like `Template` are hidden before translation!):
@@ -75,7 +76,7 @@ Running 10 products naively one-by-one wastes ~100+ extra browser clicks and flo
 
 ### Stage D — Silent Per-Item Bind, Verify & Auto-Close Queue (Track 2)
 - Iterate items `1..N` via `scripts/launch_batch.py status` (skipping any item already `completed`):
-  1. Verify product gallery order/variants in `STORE_ADMIN_TAB` (fix inline if platform reordered Position 1).
+  1. Verify product gallery order, variants, and **all sales channels checked (`管理销售渠道 → 全选`, if not already bulk-applied in Stage B)** in `STORE_ADMIN_TAB` (fix inline if platform reordered Position 1 or left any channel unchecked).
   2. Lock `mark <slug> artwork_importing` → import model ZIP into `PIXOZY_ADMIN_TAB` (`Artworks` → save once) → `mark <slug> artwork_saved --artwork-id <id>` → lock `mark <slug> campaign_creating` → create & bind `Campaign` with accurate print-area sizing (`Mode A` vs `Mode B`) → `mark <slug> campaign_bound --campaign-id <id> --preview-url <url>`.
   3. Open live preview in single `PREVIEW_TAB` → verify 6 visual QA gates (if failing, run up to 2 closed-loop repair rounds via `mark <slug> qa_failed --reason <desc>`).
   4. **PASS → `mark <slug> qa_passed`, immediately close `PREVIEW_TAB` (+ any popups) via `tabs close <id>`, then `mark <slug> completed`**, and proceed straight to the next item **without stopping for user confirmation**!
@@ -105,12 +106,12 @@ python3 scripts/launch_batch.py status
 
 # 3. Track-1 merged batch CSV write-intent lock (prevents duplicate store CSV imports!)
 python3 scripts/launch_batch.py csv intent --csv ./batch-products-import.csv
-# ... upload CSV once in STORE_ADMIN_TAB ...
-python3 scripts/launch_batch.py csv done
+# ... upload CSV once in STORE_ADMIN_TAB, then bulk-select ALL sales channels (管理销售渠道 → 全选) ...
+python3 scripts/launch_batch.py csv done --sales-channels-all
 
 # 4. Per-item Track-2 idempotent write-intents, 2-strike retry/switch, QA & cleanup gate
 python3 scripts/launch_batch.py mark <slug> harvested --handle <handle> --raw-zip ./raw.zip
-python3 scripts/launch_batch.py mark <slug> zip_ready --ready-zip ./ready-de.zip --product-id <pid>
+python3 scripts/launch_batch.py mark <slug> zip_ready --ready-zip ./ready-de.zip --product-id <pid> --sales-channels-all
 python3 scripts/launch_batch.py mark <slug> artwork_importing     # locks write intent! resume => lookup_artwork
 python3 scripts/launch_batch.py mark <slug> artwork_saved --artwork-id <aid>
 python3 scripts/launch_batch.py mark <slug> campaign_creating     # locks write intent! resume => lookup_campaign

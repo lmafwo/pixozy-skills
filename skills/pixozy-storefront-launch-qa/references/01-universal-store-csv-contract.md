@@ -16,7 +16,7 @@ Save as **UTF-8** (standard RFC 4180 CSV, comma-separated, double-quoted fields 
 | `Vendor` | First row | Merchant's own store/brand name — **NEVER** a competitor's domain or brand! |
 | `Type` / `Product Category` | Recommended | Clean category (e.g., `Personalized Blankets`, `Custom Home Decor`). |
 | `Tags` | Recommended | Comma-separated discovery tags (no competitor brand tags). |
-| `Published` | First row | `FALSE` (Draft) during Pixozy Campaign setup & QA; switch to `TRUE` only after QA passes or merchant authorizes. |
+| `Published` | First row | `FALSE` (Draft) in CSV during upload (note: universal CSV cannot check external sales channels like `Facebook`/`Google`/`TikTok` — **Phase 3 Store Admin import MUST immediately check ALL sales channels via `管理销售渠道 → 全选 → 完成 → 保存`**). |
 | `Option1 Name` / `Option1 Value` | Yes | E.g., `Size` / `50 x 60 in` or `Color` / `Pink`. Max 3 options (`Option1..3`); Option names must match Pixozy Campaign variant mapping cleanly. |
 | `Variant SKU` | Recommended | Merchant's own clean SKU pattern (unique per variant). |
 | `Variant Price` | Yes | **Keep the exact scraped price number from the reference product page — NO currency / exchange-rate conversion!** Strip currency symbols (`$`/`€`/`£`), use ASCII decimal dot (`> 0`, e.g., `42.99`, NEVER `42,99`). |
@@ -56,6 +56,7 @@ Follow this exact merchandising sequence:
 | **Image URLs** | Must be public `https://` | Must be public `https://` (watch hotlink-protected CDNs!) | Must be public `https://` |
 | **Gallery Order on Import** | Uses `Image Position` | Sometimes reorders when `Variant Image` is added first — **always verify & drag-reorder in Admin after import!** | Always verify gallery order in Admin after import! |
 | **Encoding** | UTF-8 | UTF-8 (avoid broken smart quotes / unescaped HTML) | UTF-8 |
+| **Sales Channels on CSV Import** | Defaults to Online Store only — open `Publishing / Sales channels → Manage → Select all → Done → Save` (or Bulk `Include in sales channels`) | Defaults to Online Store only — open `销售渠道 / 管理销售渠道 → 全选 → 完成 → 保存` (or list Bulk Action) | Defaults to `在线商店` only (leaves `Facebook` etc. unchecked!) — open `管理销售渠道 → 全选 → 完成 → 保存` (or list Bulk Action) |
 
 ---
 
@@ -71,3 +72,8 @@ After importing the CSV into Store Admin via Chrome, open the product editor and
    - Short **"How to Personalize"** note matching the exact Pixozy fields.
    - Zero leaked competitor links, competitor brand names, or broken `<img>` tags.
 5. **Gallery Media**: Confirm Position 1 is the finished hero photo and detail images are in exact logical order.
+6. **Sales Channels — Select ALL (`管理销售渠道 → 全选`, MANDATORY)**:
+   - CSV imports leave external channels (`Facebook`, `Google`, `TikTok`, `Instagram`, `Pinterest`, `Shop`, etc.) **unchecked** by default.
+   - Open **「管理销售渠道 / Manage sales channels」** → click **「全选 / Select all」** (verify every listed channel is checked, e.g. `已选择 N 个` = total channels) → click **「完成 / Done」** → click **「保存 / Save」**.
+   - For multi-product batches (`>= 2` products), select all newly imported rows in the Store Admin product list and apply **Bulk Action → Manage Sales Channels → Select all** in one step instead of opening each product one by one!
+   - If the platform has an independent Draft status, keep Draft while pre-checking all channels until Phase 5 QA passes; if the platform ties channel selection directly to visibility, still check all channels immediately in Phase 3 per standard launch policy.

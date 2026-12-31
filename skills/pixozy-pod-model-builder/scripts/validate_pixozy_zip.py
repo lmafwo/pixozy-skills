@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from check_skill_update import check_for_skill_update, format_update_notice
 from pixozy_zip_io import DEFAULT_PIXOZY_ZIP_PASSWORD, is_zip_winzip_aes, read_zip_entry_bytes
 
 SKILL_REPO_URL = "https://github.com/lmafwo/pixozy-skills"
@@ -3286,13 +3287,14 @@ def main():
     args = sys.argv[1:]
     if not args:
         print(f"Pixozy Skills v{read_skill_version()} — ZIP Contract Validator")
-        print("Usage: python3 validate_pixozy_zip.py [--version] [--check-remote-fonts] [--target-locale <de|fr|...>] <model.zip> [more.zip ...]")
+        print("Usage: python3 validate_pixozy_zip.py [--version] [--check-update] [--check-remote-fonts] [--target-locale <de|fr|...>] <model.zip> [more.zip ...]")
         sys.exit(2)
     if "--version" in args:
         print(f"pixozy-pod-model-builder v{read_skill_version()} ({SKILL_REPO_URL})")
         sys.exit(0)
 
     check_remote_fonts = False
+    check_update = False
     target_locale: Optional[str] = None
     password = DEFAULT_PIXOZY_ZIP_PASSWORD
     zip_args: List[str] = []
@@ -3301,6 +3303,8 @@ def main():
         a = args[i]
         if a == "--check-remote-fonts":
             check_remote_fonts = True
+        elif a == "--check-update":
+            check_update = True
         elif a == "--target-locale" and i + 1 < len(args):
             target_locale = args[i + 1]
             i += 1
@@ -3314,8 +3318,13 @@ def main():
         elif not a.startswith("--"):
             zip_args.append(a)
         i += 1
+    if check_update:
+        info = check_for_skill_update(force=True)
+        print(format_update_notice(info, quiet=False))
+        if not zip_args:
+            sys.exit(0)
     if not zip_args:
-        print("Usage: python3 validate_pixozy_zip.py [--check-remote-fonts] [--target-locale <de|fr|...>] [--password 123456] <model.zip> [more.zip ...]")
+        print("Usage: python3 validate_pixozy_zip.py [--version] [--check-update] [--check-remote-fonts] [--target-locale <de|fr|...>] [--password 123456] <model.zip> [more.zip ...]")
         sys.exit(2)
 
     exit_code = 0

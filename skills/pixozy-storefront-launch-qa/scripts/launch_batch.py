@@ -77,7 +77,7 @@ def read_skill_version() -> str:
     ver_file = Path(__file__).resolve().parents[1] / "VERSION"
     if ver_file.is_file():
         return ver_file.read_text(encoding="utf-8").strip() or "unknown"
-    return "2.7.3"
+    return "2.7.4"
 
 
 def normalize_url(raw_url: str) -> str:
@@ -195,6 +195,7 @@ def compute_status(state: Dict[str, Any], now_ts: float) -> Dict[str, Any]:
             "action": action,
             "handle": row.get("handle"),
             "store_product_id": row.get("store_product_id"),
+            "sales_channels_all": bool(row.get("sales_channels_all", False)),
             "pixozy_artwork_id": row.get("pixozy_artwork_id"),
             "pixozy_campaign_id": row.get("pixozy_campaign_id"),
             "preview_url": row.get("preview_url"),
@@ -215,6 +216,7 @@ def compute_status(state: Dict[str, Any], now_ts: float) -> Dict[str, Any]:
         "queued_candidates": len(eligible),
         "batch_csv": state.get("batch_csv"),
         "batch_csv_state": state.get("batch_csv_state", "idle"),
+        "batch_sales_channels_all": bool(state.get("batch_sales_channels_all", False)),
         "global_blocker": state.get("global_blocker"),
         "completed": completed,
         "blocked": blocked,
@@ -252,6 +254,7 @@ def add_items(state: Dict[str, Any], raw_urls: List[str], now_ts: float) -> int:
             "raw_zip": None,
             "ready_zip": None,
             "store_product_id": None,
+            "sales_channels_all": False,
             "pixozy_artwork_id": None,
             "pixozy_campaign_id": None,
             "preview_url": None,
@@ -403,8 +406,26 @@ def handle_mark(state: Dict[str, Any], args: argparse.Namespace, now_ts: float) 
 
     row["fails"] = 0
     row["reason"] = None
+    if getattr(args, "sales_channels_all", False):
+        row["sales_channels_all"] = True
     row["progress"] = now_ts
     state["progress"] = now_ts
+
+
+def _apply_batch_sales_channels_all(state: Dict[str, Any]) -> None:
+    state["batch_sales_channels_all"] = True
+    items = state.get("items", [])
+    imported_candidates = [
+        it for it in items
+        if it.get("stage") != "blocked" and (it.get("stage") != "pending" or it.get("handle"))
+    ]
+    if imported_candidates:
+        targets = imported_candidates
+    else:
+        non_blocked = [it for it in items if it.get("stage") != "blocked"]
+        targets = non_blocked[: int(state.get("target") or len(non_blocked))]
+    for it in targets:
+        it["sales_channels_all"] = True
 
 
 def handle_csv(state: Dict[str, Any], args: argparse.Namespace, now_ts: float) -> None:
@@ -417,10 +438,19 @@ def handle_csv(state: Dict[str, Any], args: argparse.Namespace, now_ts: float) -
             state["batch_csv"] = str(args.csv).strip()
         state["batch_csv_state"] = "importing"
     elif action == "done":
-        require(cur in ("idle", "importing"), "ERR_CSV_LOCKED", f"Cannot finish CSV from state '{cur}'")
-        if args.csv:
-            state["batch_csv"] = str(args.csv).strip()
-        state["batch_csv_state"] = "imported"
+        # Allow idempotent `csv done --sales-channels-all` right after an earlier `csv done`
+        if cur == "imported" and getattr(args, "sales_channels_all", False):
+            _apply_batch_sales_channels_all(state)
+        else:
+            require(cur in ("idle", "importing"), "ERR_CSV_LOCKED", f"Cannot finish CSV from state '{cur}'")
+            if args.csv:
+                state["batch_csv"] = str(args.csv).strip()
+            state["batch_csv_state"] = "imported"
+            if getattr(args, "sales_channels_all", False):
+                _apply_batch_sales_channels_all(state)
+    elif action == "channels-all":
+        require(cur == "imported", "ERR_STAGE_MISMATCH", f"Run `csv done` before `csv channels-all` (got '{cur}')")
+        _apply_batch_sales_channels_all(state)
     elif action == "reset":
         require(cur == "importing", "ERR_CSV_LOCKED", "Only an unconfirmed 'importing' CSV intent may be reset after store check")
         state["batch_csv_state"] = "idle"
@@ -511,6 +541,7 @@ def build_report(state: Dict[str, Any], now_ts: float, recent_events: List[Dict[
             "stage": it["stage"],
             "handle": it.get("handle"),
             "store_product_id": it.get("store_product_id"),
+            "sales_channels_all": bool(it.get("sales_channels_all", False)),
             "pixozy_artwork_id": it.get("pixozy_artwork_id"),
             "pixozy_campaign_id": it.get("pixozy_campaign_id"),
             "preview_url": it.get("preview_url"),
@@ -518,9 +549,24 @@ def build_report(state: Dict[str, Any], now_ts: float, recent_events: List[Dict[
         }
         for it in state["items"]
     ]
+    unchecked_completed = [
+        it["slug"] for it in state["items"]
+        if it.get("stage") == "completed" and not it.get("sales_channels_all")
+    ]
+    unchecked_imported = [
+        it["slug"] for it in state["items"]
+        if it.get("stage") != "blocked"
+        and not it.get("sales_channels_all")
+        and (
+            bool(it.get("store_product_id"))
+            or it.get("stage") in ("artwork_saved", "campaign_bound", "qa_repair", "qa_passed", "completed")
+        )
+    ]
     return {
         **st,
         "items": items_summary,
+        "sales_channels_unchecked_completed": unchecked_completed,
+        "sales_channels_unchecked": unchecked_imported,
         "baseline_tab_count": len(tabs["baseline"]),
         "open_task_tabs": tabs["open"],
         "cleanup_receipt": format_tab_receipt(state),
@@ -551,6 +597,7 @@ def run(args: argparse.Namespace) -> Dict[str, Any]:
             "target": args.target,
             "batch_csv": str(args.batch_csv or "").strip() or None,
             "batch_csv_state": "idle",
+            "batch_sales_channels_all": False,
             "global_blocker": None,
             "progress": now_ts,
             "items": [],
@@ -608,10 +655,18 @@ def run(args: argparse.Namespace) -> Dict[str, Any]:
             record_event(db, now_iso, "add", None, {"added": added})
         elif args.command == "csv":
             handle_csv(state, args, now_ts)
-            record_event(db, now_iso, "csv", None, {"action": args.csv_action, "csv": state.get("batch_csv")})
+            record_event(db, now_iso, "csv", None, {
+                "action": args.csv_action,
+                "csv": state.get("batch_csv"),
+                "sales_channels_all": bool(getattr(args, "sales_channels_all", False)),
+            })
         elif args.command == "mark":
             handle_mark(state, args, now_ts)
-            record_event(db, now_iso, "mark", args.slug, {"event": args.event, "reason": args.reason})
+            record_event(db, now_iso, "mark", args.slug, {
+                "event": args.event,
+                "reason": args.reason,
+                **({"sales_channels_all": True} if getattr(args, "sales_channels_all", False) else {}),
+            })
         elif args.command == "global-block":
             if args.clear:
                 state["global_blocker"] = None
@@ -682,8 +737,9 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("report", help="Print full delivery report, per-item IDs, and Chrome cleanup receipt")
 
     csv_p = sub.add_parser("csv", help="Track Track-1 merged batch CSV upload intent")
-    csv_p.add_argument("csv_action", choices=["intent", "done", "reset"])
+    csv_p.add_argument("csv_action", choices=["intent", "done", "channels-all", "reset"])
     csv_p.add_argument("--csv")
+    csv_p.add_argument("--sales-channels-all", action="store_true", help="Record that ALL sales channels (管理销售渠道 -> 全选) were bulk-checked for the imported batch")
 
     mk = sub.add_parser("mark", help="Record an item progression, write-intent, QA round, or blocker")
     mk.add_argument("slug", help="Item slug from status/report")
@@ -703,6 +759,7 @@ def build_parser() -> argparse.ArgumentParser:
     mk.add_argument("--campaign-id")
     mk.add_argument("--preview-url")
     mk.add_argument("--reason")
+    mk.add_argument("--sales-channels-all", action="store_true", help="Record that ALL store sales channels (管理销售渠道 -> 全选) were checked and saved for this item")
 
     gb = sub.add_parser("global-block", help="Pause/resume entire batch on global login/CAPTCHA blocker")
     gb.add_argument("--reason")

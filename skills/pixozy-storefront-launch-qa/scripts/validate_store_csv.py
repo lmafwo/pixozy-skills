@@ -32,11 +32,10 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from check_skill_update import check_for_skill_update, format_update_notice
+
 SKILL_REPO_URL = "https://github.com/lmafwo/pixozy-skills"
-REMOTE_VERSION_URL = (
-    "https://raw.githubusercontent.com/lmafwo/pixozy-skills/main/"
-    "skills/pixozy-storefront-launch-qa/VERSION"
-)
 
 REQUIRED_HEADERS = {"Handle", "Title", "Variant Price"}
 RECOMMENDED_HEADERS = {"Body (HTML)", "Vendor", "Option1 Name", "Option1 Value", "Image Src", "Image Position"}
@@ -124,37 +123,6 @@ def normalize_locale(raw: Optional[str]) -> Optional[str]:
     if base in SUPPORTED_STOREFRONT_LOCALES:
         return base
     return s
-
-
-def _parse_semver(v: str) -> Tuple[int, ...]:
-    nums: List[int] = []
-    for part in v.strip().lstrip("v").split("."):
-        try:
-            nums.append(int(part))
-        except ValueError:
-            nums.append(0)
-    return tuple(nums)
-
-
-def check_for_skill_update(timeout: float = 3.0) -> Dict[str, Any]:
-    local_ver = read_skill_version()
-    result: Dict[str, Any] = {
-        "local_version": local_ver,
-        "remote_version": None,
-        "update_available": False,
-        "repo_url": SKILL_REPO_URL,
-        "error": None,
-    }
-    try:
-        req = urllib.request.Request(REMOTE_VERSION_URL, headers={"User-Agent": f"PixozyStoreCsvValidator/{local_ver}"})
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            remote_ver = resp.read().decode("utf-8").strip()
-            result["remote_version"] = remote_ver
-            if remote_ver and _parse_semver(remote_ver) > _parse_semver(local_ver):
-                result["update_available"] = True
-    except Exception as e:
-        result["error"] = str(e)
-    return result
 
 
 def read_skill_version() -> str:
@@ -572,20 +540,17 @@ def main(argv: Optional[List[str]] = None) -> int:
         print(f"pixozy-storefront-launch-qa v{read_skill_version()} ({SKILL_REPO_URL})")
         return 0
     if args.check_update:
-        info = check_for_skill_update()
-        if args.json:
-            print(json.dumps(info, ensure_ascii=False, indent=2))
-        elif info["error"]:
-            print(f"当前版本: v{info['local_version']} (检查远端失败: {info['error']}；仓库: {SKILL_REPO_URL})")
-        elif info["update_available"]:
-            print(
-                f"⬆️  发现新版 Pixozy Skills: v{info['remote_version']} (当前 v{info['local_version']})\n"
-                f"更新命令: npx skills add lmafwo/pixozy-skills ({SKILL_REPO_URL})"
-            )
-        else:
-            print(f"✅ 当前已是最新版 Pixozy Skills: v{info['local_version']} ({SKILL_REPO_URL})")
+        update_info = check_for_skill_update(force=True)
         if not args.csv_paths:
+            if args.json:
+                print(json.dumps(update_info, ensure_ascii=False, indent=2))
+            else:
+                print(format_update_notice(update_info, quiet=False))
             return 0
+        if not args.json:
+            print(format_update_notice(update_info, quiet=False))
+    else:
+        update_info = None
     if not args.csv_paths:
         parser.print_help()
         return 2
@@ -627,7 +592,14 @@ def main(argv: Optional[List[str]] = None) -> int:
             print(f"  💡 Skills v{read_skill_version()} | Updates: {SKILL_REPO_URL}")
 
     if args.json:
-        print(json.dumps(results if len(results) > 1 else results[0], ensure_ascii=False, indent=2))
+        if update_info is not None:
+            payload = {
+                "update_check": update_info,
+                "results": results if len(results) > 1 else results[0],
+            }
+            print(json.dumps(payload, ensure_ascii=False, indent=2))
+        else:
+            print(json.dumps(results if len(results) > 1 else results[0], ensure_ascii=False, indent=2))
     return exit_code
 
 

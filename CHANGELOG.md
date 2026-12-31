@@ -2,6 +2,22 @@
 
 All notable changes to `pixozy-skills` will be documented in this file.
 
+## [2.7.4] - 2026-12-31
+
+### Added & Improved (Mandatory Select-All Sales Channels + 24h-Cached Multi-Transport Version Checker)
+- **Phase 3 Mandatory All-Sales-Channel Selection (`skills/pixozy-storefront-launch-qa/SKILL.md`, `references/01-universal-store-csv-contract.md`, `references/02-pixozy-tools-campaign-and-visual-qa.md`, `references/06-autonomous-completion-and-checkpoint.md`)**:
+  - Universal Shopify-compatible CSV imports default to Online Store only and leave external ad/catalog channels (`Facebook`, `Google`, `TikTok`, `Instagram`, `Pinterest`, `Shop`, etc.) unchecked.
+  - Added a pre-authorized Phase 3 rule across **Shopline, Shoplazza (店匠), and Shopify**:
+    - **Single product**: Immediately open **「管理销售渠道 / Manage sales channels」** → **「全选 / Select all」** → **「完成 / Done」** → **「保存 / Save」**.
+    - **Batch import (`>= 2` products)**: Immediately run **Bulk Action (`批量操作 → 管理销售渠道 / Bulk include in sales channels`) → 「全选 / Select all」 → Save** across the newly imported batch right after CSV upload.
+  - Incorporated **All Sales Channels Selected (`全部销售渠道已勾选`)** into Phase 5 Gate 1 visual/listing QA.
+- **SQLite Batch Ledger Tracking (`scripts/launch_batch.py`)**:
+  - Added `--sales-channels-all` flag to `csv done` (idempotent even after an earlier `csv done`), a dedicated `csv channels-all` action, and `--sales-channels-all` on `mark <slug> ...`, while protecting un-harvested `pending` backfill candidates and later `add` items from being falsely marked; `report` surfaces `sales_channels_unchecked` & `sales_channels_unchecked_completed`.
+- **24h-Cached, Multi-Transport, Non-Blocking Skill Version Checker (`scripts/check_skill_update.py` in both skills, `SKILL.md`, `validate_pixozy_zip.py`, `diagnose_and_fix_pixozy_zip.py`, `validate_store_csv.py`)**:
+  - Replaces legacy bare-`urllib` checks (which hung on macOS proxies / SOCKS5 / IPv6 blackholes) with a unified zero-dependency checker using **`curl` → `urllib` → `git ls-remote --tags`** multi-transport fallback, GitHub `raw VERSION` → `tags API` fallback, strict `X.Y.Z` SemVer validation (rejecting captive-portal HTML), workspace-local `./.pixozy-update-check.json` **24h positive cache + 30m offline negative cache** (zero repeated sandbox permission prompts), symlink protection, `PIXOZY_SKILLS_NO_UPDATE_CHECK=1` opt-out, and `--quiet` once-per-task non-blocking session-entry checks.
+  - Added `--check-update` to `validate_pixozy_zip.py` and fixed dual-concatenated JSON output when `--check-update --json` is combined with a ZIP/CSV file in `diagnose_and_fix_pixozy_zip.py` and `validate_store_csv.py`.
+- **Regression Coverage & Version Sync**: Added `test_v274_sales_channels_select_all_protocol_and_ledger` and `test_v274_cached_update_check_and_json_integrity` in `tests/test_skill.py`, ignored `.pixozy-update-check.json` & `.pixozy-launch.db` in `.gitignore`, and bumped dual-skill version to `2.7.4`.
+
 ## [2.7.3] - 2026-12-29
 
 ### Added & Hardened (Tiered Photo-Count Upsell Blueprint: 6 Photos vs 12 Photos +$4.99 + Deep-Review Guardrails)

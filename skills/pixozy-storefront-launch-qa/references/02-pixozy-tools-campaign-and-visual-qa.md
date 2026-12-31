@@ -65,10 +65,11 @@ When configuring **Pixozy Admin → Campaigns (`营销活动`) → Mockups / Pri
 
 After saving the Campaign and binding it to your Shopify / Shoplazza / Shopline product, alternate between the **existing `REF_TAB`** (original reference URL) and a **single `PREVIEW_TAB`** (live storefront preview) inside the same Chrome window — **do NOT spawn duplicate reference/preview tabs or a new Chrome window**! (Prefer reading the admin preview button's `href` into `PREVIEW_TAB`; if `target="_blank"` opens a popup, register it immediately as `task_owned` per [`05-chrome-tab-lifecycle-and-memory.md`](./05-chrome-tab-lifecycle-and-memory.md)):
 
-1. **Gallery Order & Position 1**:
+1. **Gallery Order, Position 1 & All Sales Channels**:
    - Is `Position 1` a finished personalized hero showcase photo?
    - Are detail/lifestyle/size images in the planned order?
    - Is any blank preview base accidentally sitting at Position 1? (If yes → fix in Store Admin immediately!)
+   - Are **ALL store sales channels** (`在线商店`, `Facebook`, `Google`, `TikTok`, etc.) checked and saved via `管理销售渠道 → 全选 → 完成 → 保存`? (If any channel was left unchecked after CSV import → fix in Store Admin immediately!)
 2. **Initial Render — Default Text & Design Visible**:
    - On initial page load, is the default custom name/text/design visibly rendered on the preview?
    - If custom text is missing → check (a) text layer z-order above `Blanket/Sock Color` layer, (b) `previewShow: true`, (c) satisfied `condition`, (d) font loaded without 404/CORS error, (e) Campaign print area bound and inside viewport.

@@ -756,7 +756,7 @@ class TestPixozySkillScripts(unittest.TestCase):
         sys.path.insert(0, str(launch_scripts))
         from validate_store_csv import read_skill_version as launch_ver, validate_store_csv
 
-        self.assertEqual(launch_ver(), "2.7.3")
+        self.assertEqual(launch_ver(), "2.7.4")
 
         with tempfile.TemporaryDirectory() as tmp:
             t = Path(tmp)
@@ -2170,7 +2170,7 @@ class TestPixozySkillScripts(unittest.TestCase):
         launch_dir = repo_root / "skills/pixozy-storefront-launch-qa"
 
         # 1. Version parity across VERSION files, SKILL.md frontmatter/headings, README & CHANGELOG
-        expected = "2.7.3"
+        expected = "2.7.4"
         self.assertEqual((builder_dir / "VERSION").read_text(encoding="utf-8").strip(), expected)
         self.assertEqual((launch_dir / "VERSION").read_text(encoding="utf-8").strip(), expected)
         builder_skill = (builder_dir / "SKILL.md").read_text(encoding="utf-8")
@@ -3986,6 +3986,237 @@ class TestPixozySkillScripts(unittest.TestCase):
             fix_pixozy_zip(_pack(t, "conflict-6v12", conflict), conflict_fixed)
             c_errs, _, _ = validate_zip(conflict_fixed)
             self.assertTrue(any("duplicate option id 8002" in e for e in c_errs), c_errs)
+
+    def test_v274_sales_channels_select_all_protocol_and_ledger(self):
+        """Regression for v2.7.4: mandatory Phase 3 select-all sales channels (管理销售渠道 -> 全选) docs + launch_batch.py tracking."""
+        import subprocess
+
+        repo_root = Path(__file__).resolve().parents[1]
+        launch_dir = repo_root / "skills/pixozy-storefront-launch-qa"
+        skill_md = (launch_dir / "SKILL.md").read_text(encoding="utf-8")
+        ref01 = (launch_dir / "references/01-universal-store-csv-contract.md").read_text(encoding="utf-8")
+        ref02 = (launch_dir / "references/02-pixozy-tools-campaign-and-visual-qa.md").read_text(encoding="utf-8")
+        ref06 = (launch_dir / "references/06-autonomous-completion-and-checkpoint.md").read_text(encoding="utf-8")
+
+        for doc_label, text in (("SKILL.md", skill_md), ("01-csv", ref01), ("02-qa", ref02), ("06-batch", ref06)):
+            for needle in ("管理销售渠道", "全选", "Facebook"):
+                self.assertIn(needle, text, f"Missing '{needle}' in {doc_label}")
+        self.assertIn("--sales-channels-all", skill_md)
+        self.assertIn("--sales-channels-all", ref06)
+        self.assertIn("Bulk Action", ref01)
+
+        batch_script = str(launch_dir / "scripts/launch_batch.py")
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / ".pixozy-launch.db"
+
+            def _run(*args: str) -> dict:
+                proc = subprocess.run(
+                    [sys.executable, batch_script, "--db", str(db_path), *args],
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertEqual(proc.returncode, 0, f"cmd={args} stderr={proc.stderr}")
+                return json.loads(proc.stdout)
+
+            st = _run(
+                "start", "--target", "2",
+                "--store-admin-url", "https://demo.myshopline.com/admin",
+                "https://www.duckbe.com/products/item-1",
+                "https://www.duckbe.com/products/item-2",
+                "https://www.duckbe.com/products/backfill-1",
+            )
+            self.assertFalse(st["batch_sales_channels_all"])
+            self.assertFalse(st["next"]["sales_channels_all"])
+
+            # Harvest item-1 (in merged CSV), block item-2, leave backfill-1 pending (NOT in CSV)
+            _run("mark", "item-1", "harvested", "--handle", "item-1")
+            _run("mark", "item-2", "block", "--reason", "out_of_stock")
+            _run("csv", "intent", "--csv", "./batch-products-import.csv")
+            st_done = _run("csv", "done", "--sales-channels-all")
+            self.assertTrue(st_done["batch_sales_channels_all"])
+            self.assertTrue(st_done["next"]["sales_channels_all"])
+
+            # Later backfill URL added after bulk action must also start False until checked individually
+            _run("add", "https://www.duckbe.com/products/item-3")
+            rep1 = _run("report")
+            by_slug = {it["slug"]: it for it in rep1["items"]}
+            self.assertTrue(by_slug["item-1"]["sales_channels_all"])
+            self.assertFalse(by_slug["item-2"]["sales_channels_all"])
+            self.assertFalse(by_slug["backfill-1"]["sales_channels_all"])
+            self.assertFalse(by_slug["item-3"]["sales_channels_all"])
+
+            # Individually marking backfill items with --sales-channels-all sets True
+            _run("mark", "backfill-1", "zip_ready", "--ready-zip", "./bf-1.zip", "--product-id", "prod-bf1", "--sales-channels-all")
+            rep2 = _run("report")
+            by_slug2 = {it["slug"]: it for it in rep2["items"]}
+            self.assertTrue(by_slug2["backfill-1"]["sales_channels_all"])
+            self.assertEqual(rep2["sales_channels_unchecked_completed"], [])
+            self.assertEqual(rep2["sales_channels_unchecked"], [])
+
+            # Deep-review check: `csv done` first, THEN `csv channels-all` or idempotent `csv done --sales-channels-all` works cleanly;
+            # and `sales_channels_unchecked` flags imported items with store_product_id missing sales_channels_all
+            db_path2 = Path(tmp) / ".pixozy-launch-2.db"
+
+            def _run2(*args: str) -> dict:
+                proc = subprocess.run(
+                    [sys.executable, batch_script, "--db", str(db_path2), *args],
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertEqual(proc.returncode, 0, f"cmd={args} stderr={proc.stderr}")
+                return json.loads(proc.stdout)
+
+            _run2("start", "--target", "2", "https://www.duckbe.com/products/a", "https://www.duckbe.com/products/b")
+            _run2("mark", "a", "zip_ready", "--ready-zip", "./a.zip", "--product-id", "pid-a")
+            _run2("csv", "intent", "--csv", "./batch.csv")
+            _run2("csv", "done")
+            rep_pre = _run2("report")
+            self.assertEqual(rep_pre["sales_channels_unchecked"], ["a"])
+            # Now record bulk sales channels via `csv channels-all` AND idempotent `csv done --sales-channels-all`
+            st_ch = _run2("csv", "channels-all")
+            self.assertTrue(st_ch["batch_sales_channels_all"])
+            self.assertTrue(st_ch["next"]["sales_channels_all"])
+            st_idem = _run2("csv", "done", "--sales-channels-all")
+            self.assertTrue(st_idem["batch_sales_channels_all"])
+            rep_post = _run2("report")
+            self.assertEqual(rep_post["sales_channels_unchecked"], [])
+
+    def test_v274_cached_update_check_and_json_integrity(self):
+        """Regression for v2.7.4: 24h-cached multi-transport check_skill_update.py, strict SemVer, quiet/opt-out & single-JSON CLI."""
+        import os
+        import subprocess
+        from unittest import mock
+
+        repo_root = Path(__file__).resolve().parents[1]
+        builder_chk = repo_root / "skills/pixozy-pod-model-builder/scripts/check_skill_update.py"
+        launch_chk = repo_root / "skills/pixozy-storefront-launch-qa/scripts/check_skill_update.py"
+        self.assertTrue(builder_chk.is_file() and launch_chk.is_file())
+        self.assertEqual(builder_chk.read_bytes(), launch_chk.read_bytes(), "Both skills must ship identical check_skill_update.py")
+
+        # Both SKILL.md files document session-entry check_skill_update.py --quiet
+        for sk in (
+            repo_root / "skills/pixozy-pod-model-builder/SKILL.md",
+            repo_root / "skills/pixozy-storefront-launch-qa/SKILL.md",
+        ):
+            txt = sk.read_text(encoding="utf-8")
+            self.assertIn("check_skill_update.py --quiet", txt, sk)
+            self.assertIn(".pixozy-update-check.json", txt, sk)
+
+        import check_skill_update as csu
+
+        self.assertIsNone(csu.parse_strict_semver("<html><body>2026</body></html>"))
+        self.assertIsNone(csu.parse_strict_semver("2.7"))
+        self.assertEqual(csu.parse_strict_semver("v2.8.0"), (2, 8, 0))
+        self.assertTrue(csu.is_newer_version("2.8.0", "2.7.4"))
+        self.assertFalse(csu.is_newer_version("2.7.4", "2.7.4"))
+        self.assertFalse(csu.is_newer_version("<html>bad</html>", "2.7.4"))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            cache = t / ".pixozy-update-check.json"
+
+            # 1. Captive-portal HTML on raw VERSION rejected -> cleanly falls back to tags API & caches for 24h
+            calls: List[str] = []
+
+            def fake_getter(url: str, timeout: float, ua: str):
+                calls.append(url)
+                if "raw.githubusercontent.com" in url:
+                    return "<html>Captive Portal 2099</html>", None
+                return json.dumps([{"name": "v2.7.3"}, {"name": "v9.1.0"}, {"name": "not-a-tag"}]), None
+
+            info1 = csu.check_for_skill_update(cache_path=cache, now_ts=1000.0, http_getter=fake_getter)
+            self.assertEqual(info1["remote_version"], "9.1.0")
+            self.assertTrue(info1["update_available"])
+            self.assertFalse(info1["from_cache"])
+            self.assertEqual(len(calls), 2)
+            self.assertIn("发现新版 Pixozy Skills: v9.1.0", csu.format_update_notice(info1, quiet=True))
+
+            # 2. Second call within 24h hits cache with ZERO network calls
+            info2 = csu.check_for_skill_update(cache_path=cache, now_ts=1000.0 + 3600, http_getter=fake_getter)
+            self.assertTrue(info2["from_cache"])
+            self.assertEqual(info2["remote_version"], "9.1.0")
+            self.assertTrue(info2["update_available"])
+            self.assertEqual(len(calls), 2)
+
+            # 3. --force bypasses cache; up-to-date --quiet produces empty output
+            def upto_date_getter(url: str, timeout: float, ua: str):
+                calls.append(url)
+                return csu.read_skill_version() + "\n", None
+
+            info3 = csu.check_for_skill_update(cache_path=cache, force=True, now_ts=1000.0 + 7200, http_getter=upto_date_getter)
+            self.assertFalse(info3["from_cache"])
+            self.assertFalse(info3["update_available"])
+            self.assertEqual(csu.format_update_notice(info3, quiet=True), "")
+
+            # 4. Offline error uses 30m negative cache and stays silent under --quiet
+            err_cache = t / ".err-cache.json"
+            err_calls: List[str] = []
+
+            def offline_getter(url: str, timeout: float, ua: str):
+                err_calls.append(url)
+                return None, "network_disabled"
+
+            e1 = csu.check_for_skill_update(cache_path=err_cache, now_ts=5000.0, http_getter=offline_getter)
+            self.assertFalse(e1["update_available"])
+            self.assertIsNotNone(e1["error"])
+            self.assertEqual(csu.format_update_notice(e1, quiet=True), "")
+            n_first = len(err_calls)
+            e2 = csu.check_for_skill_update(cache_path=err_cache, now_ts=5000.0 + 600, http_getter=offline_getter)
+            self.assertTrue(e2["from_cache"])
+            self.assertEqual(len(err_calls), n_first)
+
+            # 5. PIXOZY_SKILLS_NO_UPDATE_CHECK=1 skips cleanly without network
+            with mock.patch.dict(os.environ, {"PIXOZY_SKILLS_NO_UPDATE_CHECK": "1"}):
+                sk_info = csu.check_for_skill_update(cache_path=t / "unused.json", http_getter=fake_getter)
+                self.assertTrue(sk_info["skipped"])
+                self.assertFalse((t / "unused.json").exists())
+
+            # 6. Symlink cache path is ignored safely (never written through)
+            real_target = t / "real.txt"
+            real_target.write_text("KEEP", encoding="utf-8")
+            sym_cache = t / "sym.json"
+            sym_cache.symlink_to(real_target)
+            csu.check_for_skill_update(cache_path=sym_cache, now_ts=9000.0, http_getter=upto_date_getter)
+            self.assertEqual(real_target.read_text(encoding="utf-8"), "KEEP")
+
+            # 7. --check-update + --json combined with a CSV/ZIP file emits ONE valid JSON object (never 2 concatenated JSONs!)
+            csv_p = t / "sample.csv"
+            csv_p.write_text(
+                "Handle,Title,Body (HTML),Vendor,Published,Option1 Name,Option1 Value,Variant Price,Image Src,Image Position\n"
+                "mug-1,Custom Mug,<p>Nice</p>,MyBrand,FALSE,Size,11oz,19.99,https://cdn.example.com/hero.jpg,1\n",
+                encoding="utf-8",
+            )
+            env_skip = {**os.environ, "PIXOZY_SKILLS_NO_UPDATE_CHECK": "1"}
+            # Pass a tiny valid ZIP + --check-update --json (with PIXOZY_SKILLS_NO_UPDATE_CHECK=1 or cached offline; force=True uses fast env)
+            p_csv = subprocess.run(
+                [sys.executable, str(repo_root / "skills/pixozy-storefront-launch-qa/scripts/validate_store_csv.py"), str(csv_p), "--check-update", "--json"],
+                cwd=t,
+                capture_output=True,
+                text=True,
+                env=env_skip,
+            )
+            self.assertEqual(p_csv.returncode, 0, p_csv.stderr)
+            parsed_csv = json.loads(p_csv.stdout)
+            self.assertIn("update_check", parsed_csv)
+            self.assertIn("results", parsed_csv)
+
+            from pixozy_zip_io import write_pixozy_zip
+            z_p = t / "mini.zip"
+            write_pixozy_zip(
+                [("uploads/custom/export/info.txt", json.dumps({"name": "Mug", "width": 800, "high": 800, "templates": [{"id": 1, "layers": []}]}).encode())],
+                z_p,
+            )
+            p_diag = subprocess.run(
+                [sys.executable, str(repo_root / "skills/pixozy-pod-model-builder/scripts/diagnose_and_fix_pixozy_zip.py"), str(z_p), "--check-update", "--json"],
+                cwd=t,
+                capture_output=True,
+                text=True,
+                env=env_skip,
+            )
+            self.assertIn(p_diag.returncode, (0, 1), p_diag.stderr)
+            parsed_diag = json.loads(p_diag.stdout)
+            self.assertIn("update_check", parsed_diag)
+            self.assertIn("summary", parsed_diag)
 
 
 if __name__ == "__main__":
